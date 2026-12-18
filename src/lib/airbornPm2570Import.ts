@@ -5,6 +5,9 @@ import { HOSPITAL_ID, type PressureMode, type RoomType } from '../types/hvac';
 export const AIRBORN_VENDOR_ID = 'vnd-airborn-eng';
 export const AIRBORN_VENDOR_NAME = 'บริษัท แอร์บอร์น เอ็นจิเนียริ่ง จำกัด';
 
+const resolveAssetUrl = (fileName: string) =>
+  `${import.meta.env.BASE_URL}assets/aistudio/${fileName}`;
+
 export interface AirbornPmContractDoc {
   id: string;
   quotationNo: string;
@@ -59,7 +62,7 @@ export const AIRBORN_PM_2570_DOCS: AirbornPmContractDoc[] = [
       'เปลี่ยน Pre Filter 24"x24"x2" (1 ชิ้น) · Air flow / Pressure / Temp & RH test',
       'เปลี่ยน Pre (1), Medium (1), HEPA 24"x24"x12" (1) · Air flow / Pressure / Temp & RH / HEPA Leak / Dust count',
     ],
-    pdfUrl: '/assets/aistudio/10-241___________________PM______Endoscope_________1_6c2524cf.pdf',
+    pdfUrl: resolveAssetUrl('10-241___________________PM______Endoscope_________1_6c2524cf.pdf'),
     fileName: '10-241 โรงพยาบาลสุรินทร์ PM ห้อง Endoscope ครั้งที่1.pdf',
   },
   {
@@ -89,7 +92,7 @@ export const AIRBORN_PM_2570_DOCS: AirbornPmContractDoc[] = [
       'เปลี่ยน Pre Filter ครบ 4 Zone (24"x24"x2" 9 ชิ้น, 24"x12"x2" 6 ชิ้น) · Air flow / Pressure / Temp & RH test',
       'เปลี่ยน Pre Filter (15 ชิ้น) + Medium Filter ครบ 4 Zone (15 ชิ้น) · Air flow / Pressure / Temp & RH test ครบ Zone 1-4',
     ],
-    pdfUrl: '/assets/aistudio/10-242___________________PM______CSSD_________1_adb18787.pdf',
+    pdfUrl: resolveAssetUrl('10-242___________________PM______CSSD_________1_adb18787.pdf'),
     fileName: '10-242 โรงพยาบาลสุรินทร์ PM แผนก CSSD ครั้งที่1.pdf',
   },
   {
@@ -119,7 +122,7 @@ export const AIRBORN_PM_2570_DOCS: AirbornPmContractDoc[] = [
       'เปลี่ยน Pre Filter 24"x24"x2" ห้องละ 2 ชิ้น (รวม 6 ชิ้น) · Air flow / Pressure / Temp & RH test ครบ 3 ห้อง',
       'เปลี่ยน Pre (6), Medium (6), HEPA 24"x24"x12" ห้องละ 2 ชิ้น (รวม 6) · Air flow / Pressure / Temp & RH / HEPA Leak test',
     ],
-    pdfUrl: '/assets/aistudio/10-243___________________PM______ICU_Negative_________1_e422eebf.pdf',
+    pdfUrl: resolveAssetUrl('10-243___________________PM______ICU_Negative_________1_e422eebf.pdf'),
     fileName: '10-243 โรงพยาบาลสุรินทร์ PM แผนก ICU Negative ครั้งที่1.pdf',
   },
   {
@@ -149,7 +152,7 @@ export const AIRBORN_PM_2570_DOCS: AirbornPmContractDoc[] = [
       'เปลี่ยน Pre Filter 24"x24"x2" (2 ชิ้น) · Air flow / Pressure / Temp & RH test',
       'เปลี่ยน Pre (2), Medium (2), HEPA 24"x24"x12" (2) · Air flow / Pressure / Temp & RH / HEPA Leak test',
     ],
-    pdfUrl: '/assets/aistudio/10-244___________________PM_____________ER_________e4e96f1f.pdf',
+    pdfUrl: resolveAssetUrl('10-244___________________PM_____________ER_________e4e96f1f.pdf'),
     fileName: '10-244 โรงพยาบาลสุรินทร์ PM ห้อง แยกโรค ER ครั้งที่1.pdf',
   },
   {
@@ -179,7 +182,7 @@ export const AIRBORN_PM_2570_DOCS: AirbornPmContractDoc[] = [
       'เปลี่ยน Pre Filter 24"x24"x2" (2 ชิ้น) · Pressure / Temp & RH test',
       'เปลี่ยน Pre (2), Medium (2), HEPA 24"x24"x12" (2) · Air flow / Pressure / Temp & RH / HEPA Leak test',
     ],
-    pdfUrl: '/assets/aistudio/10-245___________________PM_____________1_________1ed4dafe.pdf',
+    pdfUrl: resolveAssetUrl('10-245___________________PM_____________1_________1ed4dafe.pdf'),
     fileName: '10-245 โรงพยาบาลสุรินทร์ PM ห้อง แยกโรค 1 ครั้งที่1.pdf',
   },
   {
@@ -209,7 +212,7 @@ export const AIRBORN_PM_2570_DOCS: AirbornPmContractDoc[] = [
       'เปลี่ยน Pre Filter 24"x24"x2" (2 ชิ้น) · Air flow / Pressure / Temp & RH test',
       'เปลี่ยน Pre (2), Medium (2), HEPA 24"x24"x12" (2) · Air flow / Pressure / Temp & RH / HEPA Leak test',
     ],
-    pdfUrl: '/assets/aistudio/10-246___________________PM_____________2_________c19c28aa.pdf',
+    pdfUrl: resolveAssetUrl('10-246___________________PM_____________2_________c19c28aa.pdf'),
     fileName: '10-246 โรงพยาบาลสุรินทร์ PM ห้อง แยกโรค 2 ครั้งที่1.pdf',
   },
   {
@@ -239,7 +242,7 @@ export const AIRBORN_PM_2570_DOCS: AirbornPmContractDoc[] = [
       'เปลี่ยน Pre Filter 24"x24"x2" (1), 24"x12"x2" (2) · Air flow / Pressure / Temp & RH test',
       'เปลี่ยน Pre (1+2), Medium (1+1), HEPA 24"x24"x12" (2) & 24"x12"x12" (1) · Air flow / Pressure / Temp & RH / HEPA Leak',
     ],
-    pdfUrl: '/assets/aistudio/10-247___________________PM___________Covid_________1_60ca8c45.pdf',
+    pdfUrl: resolveAssetUrl('10-247___________________PM___________Covid_________1_60ca8c45.pdf'),
     fileName: '10-247 โรงพยาบาลสุรินทร์ PM ห้อง คลอด Covid ครั้งที่1.pdf',
   },
 ];
