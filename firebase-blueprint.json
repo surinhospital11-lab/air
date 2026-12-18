@@ -1,0 +1,344 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized system administrator UID record",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Hospital engineering staff registration profile with RBAC role and account status",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["engineer", "technician", "viewer"] },
+        "username": { "type": "string", "maxLength": 80 },
+        "positionTitle": { "type": "string", "maxLength": 100 },
+        "requestedRole": { "type": "string", "enum": ["engineer", "technician", "viewer"] },
+        "accountStatus": { "type": "string", "enum": ["active", "pending", "suspended"] },
+        "authProvider": { "type": "string", "enum": ["google", "password"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "hospitalId", "displayName", "department", "role", "createdAt", "updatedAt"]
+    },
+    "BuildingRegistry": {
+      "title": "BuildingRegistry",
+      "description": "Hospital building and floor directory",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9\\-_]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "zone": { "type": "string", "maxLength": 100 },
+        "totalFloors": { "type": "number" },
+        "floors": { "type": "array", "description": "Bounded list of floor labels (1-50)" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hospitalId", "code", "name", "zone", "totalFloors", "floors", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MaintenanceVendor": {
+      "title": "MaintenanceVendor",
+      "description": "External maintenance contractor or service company registry",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9\\-_]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "contractNo": { "type": "string", "maxLength": 80 },
+        "contactPerson": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "serviceScope": { "type": "string", "maxLength": 300 },
+        "contractStart": { "type": "string", "maxLength": 20 },
+        "contractEnd": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "expired", "suspended"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId", "code", "name", "contractNo", "contactPerson", "phone",
+        "serviceScope", "contractStart", "contractEnd", "status", "notes",
+        "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "ControlledRoom": {
+      "title": "ControlledRoom",
+      "description": "Operating room or pressure-controlled hospital room with custom engineering thresholds",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9\\-_]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "buildingId": { "type": "string", "maxLength": 128 },
+        "building": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "floor": { "type": "string", "maxLength": 40 },
+        "roomType": { "type": "string", "enum": ["OR", "NEGATIVE_PRESSURE", "POSITIVE_PRESSURE", "CLEANROOM", "OTHER"] },
+        "pressureMode": { "type": "string", "enum": ["positive", "negative", "neutral"] },
+        "tempMin": { "type": "number" },
+        "tempMax": { "type": "number" },
+        "rhMin": { "type": "number" },
+        "rhMax": { "type": "number" },
+        "pressureMin": { "type": "number" },
+        "pressureMax": { "type": "number" },
+        "targetAch": { "type": "number" },
+        "iotNodeId": { "type": "string", "maxLength": 64 },
+        "readinessStatus": { "type": "string", "enum": ["ready", "abnormal", "maintenance", "awaiting_data"] },
+        "hasReading": { "type": "boolean" },
+        "latestTemp": { "type": "number" },
+        "latestRh": { "type": "number" },
+        "latestPressure": { "type": "number" },
+        "latestAch": { "type": "number" },
+        "latestInspectorName": { "type": "string", "maxLength": 100 },
+        "latestCheckDate": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId", "code", "name", "building", "roomType", "pressureMode",
+        "tempMin", "tempMax", "rhMin", "rhMax", "pressureMin", "pressureMax",
+        "targetAch", "iotNodeId", "readinessStatus", "hasReading",
+        "latestTemp", "latestRh", "latestPressure", "latestAch",
+        "latestInspectorName", "latestCheckDate", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "HvacEquipment": {
+      "title": "HvacEquipment",
+      "description": "Registered specialized (AHU, HEPA, fan, DP monitor) and general hospital AC equipment",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "serviceGroup": { "type": "string", "enum": ["specialized", "general"] },
+        "areaType": { "type": "string", "enum": ["", "WARD", "OFFICE", "OPD_CLINIC", "MEETING_SUPPORT", "GENERAL_OTHER"] },
+        "departmentName": { "type": "string", "maxLength": 120 },
+        "btuCapacity": { "type": "number" },
+        "buildingId": { "type": "string", "maxLength": 128 },
+        "buildingName": { "type": "string", "maxLength": 120 },
+        "floor": { "type": "string", "maxLength": 40 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "roomName": { "type": "string", "maxLength": 120 },
+        "assetCode": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[A-Za-z0-9\\-_/]+$" },
+        "durableGoodsNo": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["AHU", "FCU", "HEPA_UNIT", "EXHAUST_FAN", "SUPPLY_FAN", "DP_MONITOR", "CHILLER_VALVE", "SPLIT_WALL", "CASSETTE", "CEILING_SUSPENDED", "DUCT_CONCEALED", "FLOOR_STANDING", "VRF_VRV"] },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "serialNumber": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "installDate": { "type": "string", "maxLength": 20 },
+        "pmCycle": { "type": "string", "enum": ["daily", "weekly", "monthly", "quarterly", "semi_annual", "annual"] },
+        "status": { "type": "string", "enum": ["operational", "warning", "fault", "maintenance", "retired"] },
+        "vendorId": { "type": "string", "maxLength": 128 },
+        "vendorName": { "type": "string", "maxLength": 150 },
+        "cleaningCostPerCycle": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId", "roomId", "roomName", "assetCode", "name", "category",
+        "brand", "model", "serialNumber", "location", "installDate", "pmCycle",
+        "status", "notes", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "DailyInspection": {
+      "title": "DailyInspection",
+      "description": "Engineering daily check, pressure reading, and temperature/humidity record",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "roomType": { "type": "string", "enum": ["OR", "NEGATIVE_PRESSURE", "POSITIVE_PRESSURE", "CLEANROOM", "OTHER"] },
+        "checkDate": { "type": "string", "minLength": 10, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "checkShift": { "type": "string", "enum": ["morning", "afternoon", "night"] },
+        "sourceType": { "type": "string", "enum": ["manual", "iot_sensor"] },
+        "temperature": { "type": "number" },
+        "humidity": { "type": "number" },
+        "differentialPressure": { "type": "number" },
+        "airChanges": { "type": "number" },
+        "ahuStatus": { "type": "string", "enum": ["normal", "abnormal", "off", "na"] },
+        "supplyFanStatus": { "type": "string", "enum": ["normal", "abnormal", "off", "na"] },
+        "exhaustFanStatus": { "type": "string", "enum": ["normal", "abnormal", "off", "na"] },
+        "preFilterStatus": { "type": "string", "enum": ["clean", "dirty", "replace", "na"] },
+        "mediumFilterStatus": { "type": "string", "enum": ["clean", "dirty", "replace", "na"] },
+        "hepaFilterStatus": { "type": "string", "enum": ["clean", "dirty", "replace", "na"] },
+        "noiseVibrationStatus": { "type": "string", "enum": ["normal", "abnormal", "na"] },
+        "drainLeakStatus": { "type": "string", "enum": ["normal", "leak", "na"] },
+        "pressureGaugeStatus": { "type": "string", "enum": ["normal", "abnormal", "na"] },
+        "alarmSystemStatus": { "type": "string", "enum": ["normal", "abnormal", "na"] },
+        "doorSealStatus": { "type": "string", "enum": ["normal", "leak", "na"] },
+        "overallStatus": { "type": "string", "enum": ["normal", "abnormal"] },
+        "abnormalReasons": { "type": "string", "maxLength": 500 },
+        "inspectorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId", "roomId", "roomName", "roomType", "checkDate", "checkShift", "sourceType",
+        "temperature", "humidity", "differentialPressure", "airChanges",
+        "ahuStatus", "supplyFanStatus", "exhaustFanStatus",
+        "preFilterStatus", "mediumFilterStatus", "hepaFilterStatus",
+        "noiseVibrationStatus", "drainLeakStatus", "pressureGaugeStatus",
+        "alarmSystemStatus", "doorSealStatus", "overallStatus", "abnormalReasons",
+        "inspectorName", "notes", "createdBy", "createdAt"
+      ]
+    },
+    "PmPlan": {
+      "title": "PmPlan",
+      "description": "Preventive maintenance schedule and completion record",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "equipmentId": { "type": "string", "maxLength": 128 },
+        "equipmentName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "frequency": { "type": "string", "enum": ["daily", "weekly", "monthly", "quarterly", "semi_annual", "annual"] },
+        "checklistSummary": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "assignedTo": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["scheduled", "in_progress", "completed", "cancelled"] },
+        "completedDate": { "type": "string", "maxLength": 20 },
+        "completedBy": { "type": "string", "maxLength": 100 },
+        "resultNotes": { "type": "string", "maxLength": 600 },
+        "vendorId": { "type": "string", "maxLength": 128 },
+        "vendorName": { "type": "string", "maxLength": 150 },
+        "serviceCost": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId", "roomId", "roomName", "equipmentId", "equipmentName",
+        "title", "frequency", "checklistSummary", "dueDate", "assignedTo",
+        "status", "completedDate", "completedBy", "resultNotes",
+        "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "CmTicket": {
+      "title": "CmTicket",
+      "description": "Corrective maintenance work order, assignment, and repair history",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "ticketCode": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9\\-]+$" },
+        "buildingId": { "type": "string", "maxLength": 128 },
+        "buildingName": { "type": "string", "maxLength": 120 },
+        "floor": { "type": "string", "maxLength": 40 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "roomName": { "type": "string", "maxLength": 120 },
+        "equipmentId": { "type": "string", "maxLength": 128 },
+        "equipmentName": { "type": "string", "maxLength": 120 },
+        "issueTitle": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "issueDescription": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "status": { "type": "string", "enum": ["open", "assigned", "in_progress", "resolved", "closed"] },
+        "reportedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "assignedTo": { "type": "string", "maxLength": 100 },
+        "rootCause": { "type": "string", "maxLength": 500 },
+        "repairAction": { "type": "string", "maxLength": 800 },
+        "partsUsed": { "type": "string", "maxLength": 400 },
+        "resolvedByName": { "type": "string", "maxLength": 100 },
+        "resolvedDate": { "type": "string", "maxLength": 20 },
+        "vendorId": { "type": "string", "maxLength": 128 },
+        "vendorName": { "type": "string", "maxLength": 150 },
+        "repairCost": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId", "ticketCode", "roomId", "roomName", "equipmentId", "equipmentName",
+        "issueTitle", "issueDescription", "priority", "status", "reportedByName",
+        "assignedTo", "rootCause", "repairAction", "partsUsed", "resolvedByName",
+        "resolvedDate", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "EngineeringAlarm": {
+      "title": "EngineeringAlarm",
+      "description": "Out-of-specification alert generated when room readings breach thresholds",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "parameter": { "type": "string", "enum": ["temperature", "humidity", "pressure", "ach", "equipment", "composite"] },
+        "measuredValue": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "standardRange": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "severity": { "type": "string", "enum": ["warning", "critical"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["active", "acknowledged", "resolved"] },
+        "acknowledgedBy": { "type": "string", "maxLength": 100 },
+        "linkedCmTicketCode": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId", "roomId", "roomName", "parameter", "measuredValue",
+        "standardRange", "severity", "message", "status", "acknowledgedBy",
+        "linkedCmTicketCode", "createdBy", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized system administrator UIDs"
+    },
+    "/staff/{userId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Hospital engineering staff profiles scoped to surin-hospital"
+    },
+    "/buildings/{buildingId}": {
+      "schema": { "$ref": "#/entities/BuildingRegistry" },
+      "description": "Hospital buildings and floor directories"
+    },
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/MaintenanceVendor" },
+      "description": "Maintenance contractors and HVAC service companies"
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/ControlledRoom" },
+      "description": "Controlled OR and pressure rooms with individual engineering thresholds"
+    },
+    "/equipment/{equipmentId}": {
+      "schema": { "$ref": "#/entities/HvacEquipment" },
+      "description": "HVAC equipment registry linked to controlled rooms"
+    },
+    "/inspections/{inspectionId}": {
+      "schema": { "$ref": "#/entities/DailyInspection" },
+      "description": "Immutable daily inspection and environmental sensor reading audit logs"
+    },
+    "/pmPlans/{pmId}": {
+      "schema": { "$ref": "#/entities/PmPlan" },
+      "description": "Preventive maintenance schedules and completion records"
+    },
+    "/cmTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/CmTicket" },
+      "description": "Corrective maintenance work orders and repair history"
+    },
+    "/alarms/{alarmId}": {
+      "schema": { "$ref": "#/entities/EngineeringAlarm" },
+      "description": "Out-of-specification engineering alarms and acknowledgements"
+    }
+  }
+}

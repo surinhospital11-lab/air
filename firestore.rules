@@ -1,0 +1,761 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitives & Identity Helpers
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalId(id) {
+      return id is string && (id.size() == 0 || isValidId(id));
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'surin.hospital11@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasStaffProfile() {
+      return exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+
+    function currentStaff() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
+    }
+
+    function isActiveStaff(hospitalId) {
+      return isSignedIn() && hospitalId == 'surin-hospital' && (
+        isAdmin() ||
+        (hasStaffProfile() &&
+         currentStaff().hospitalId == hospitalId &&
+         (!('accountStatus' in currentStaff()) || currentStaff().accountStatus == 'active'))
+      );
+    }
+
+    function isEngineerOrAdmin(hospitalId) {
+      return isSignedIn() && hospitalId == 'surin-hospital' && (
+        isAdmin() ||
+        (hasStaffProfile() &&
+         currentStaff().hospitalId == hospitalId &&
+         (!('accountStatus' in currentStaff()) || currentStaff().accountStatus == 'active') &&
+         currentStaff().role == 'engineer')
+      );
+    }
+
+    function isTechOrAbove(hospitalId) {
+      return isSignedIn() && hospitalId == 'surin-hospital' && (
+        isAdmin() ||
+        (hasStaffProfile() &&
+         currentStaff().hospitalId == hospitalId &&
+         (!('accountStatus' in currentStaff()) || currentStaff().accountStatus == 'active') &&
+         currentStaff().role in ['engineer', 'technician'])
+      );
+    }
+
+    function roomExists(roomId) {
+      return isValidId(roomId) && exists(/databases/$(database)/documents/rooms/$(roomId));
+    }
+
+    function buildingExists(buildingId) {
+      return isValidId(buildingId) && exists(/databases/$(database)/documents/buildings/$(buildingId));
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Verbatim Sync with firebase-blueprint.json)
+    // =========================================================================
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isStr(data.grantedBy, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStaffProfile(data) {
+      return data.keys().hasAll(['uid', 'hospitalId', 'displayName', 'department', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'hospitalId', 'displayName', 'department', 'role',
+          'username', 'positionTitle', 'requestedRole', 'accountStatus', 'authProvider',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.hospitalId == 'surin-hospital' &&
+        isStr(data.displayName, 1, 100) &&
+        isStr(data.department, 1, 120) &&
+        data.role in ['engineer', 'technician', 'viewer'] &&
+        (!('username' in data) || isStr(data.username, 0, 80)) &&
+        (!('positionTitle' in data) || isStr(data.positionTitle, 0, 100)) &&
+        (!('requestedRole' in data) || data.requestedRole in ['engineer', 'technician', 'viewer']) &&
+        (!('accountStatus' in data) || data.accountStatus in ['active', 'pending', 'suspended']) &&
+        (!('authProvider' in data) || data.authProvider in ['google', 'password']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBuilding(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'code', 'name', 'zone', 'totalFloors', 'floors', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'code', 'name', 'zone', 'totalFloors', 'floors', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        isStr(data.code, 1, 32) && data.code.matches('^[A-Za-z0-9\\-_]+$') &&
+        isStr(data.name, 1, 120) &&
+        isStr(data.zone, 0, 100) &&
+        isNumRange(data.totalFloors, 1, 50) &&
+        data.floors is list &&
+        data.floors.size() >= 1 && data.floors.size() <= 50 &&
+        data.floors[0] is string && data.floors[0].size() >= 1 && data.floors[0].size() <= 40 &&
+        isStr(data.notes, 0, 500) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVendor(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'code', 'name', 'contractNo', 'contactPerson', 'phone',
+          'serviceScope', 'contractStart', 'contractEnd', 'status', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'code', 'name', 'contractNo', 'contactPerson', 'phone',
+          'serviceScope', 'contractStart', 'contractEnd', 'status', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        isStr(data.code, 1, 32) && data.code.matches('^[A-Za-z0-9\\-_]+$') &&
+        isStr(data.name, 1, 150) &&
+        isStr(data.contractNo, 0, 80) &&
+        isStr(data.contactPerson, 0, 100) &&
+        isStr(data.phone, 0, 40) &&
+        isStr(data.serviceScope, 0, 300) &&
+        isStr(data.contractStart, 0, 20) &&
+        isStr(data.contractEnd, 0, 20) &&
+        data.status in ['active', 'expired', 'suspended'] &&
+        isStr(data.notes, 0, 500) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'code', 'name', 'building', 'roomType', 'pressureMode',
+          'tempMin', 'tempMax', 'rhMin', 'rhMax', 'pressureMin', 'pressureMax',
+          'targetAch', 'iotNodeId', 'readinessStatus', 'hasReading',
+          'latestTemp', 'latestRh', 'latestPressure', 'latestAch',
+          'latestInspectorName', 'latestCheckDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'code', 'name', 'buildingId', 'building', 'floor', 'roomType', 'pressureMode',
+          'tempMin', 'tempMax', 'rhMin', 'rhMax', 'pressureMin', 'pressureMax',
+          'targetAch', 'iotNodeId', 'readinessStatus', 'hasReading',
+          'latestTemp', 'latestRh', 'latestPressure', 'latestAch',
+          'latestInspectorName', 'latestCheckDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        isStr(data.code, 1, 32) && data.code.matches('^[A-Za-z0-9\\-_]+$') &&
+        isStr(data.name, 1, 120) &&
+        (!('buildingId' in data) || isOptionalId(data.buildingId)) &&
+        isStr(data.building, 1, 100) &&
+        (!('floor' in data) || isStr(data.floor, 0, 40)) &&
+        data.roomType in ['OR', 'NEGATIVE_PRESSURE', 'POSITIVE_PRESSURE', 'CLEANROOM', 'OTHER'] &&
+        data.pressureMode in ['positive', 'negative', 'neutral'] &&
+        isNumRange(data.tempMin, -10, 50) &&
+        isNumRange(data.tempMax, -10, 50) &&
+        data.tempMax >= data.tempMin &&
+        isNumRange(data.rhMin, 0, 100) &&
+        isNumRange(data.rhMax, 0, 100) &&
+        data.rhMax >= data.rhMin &&
+        isNumRange(data.pressureMin, -100, 100) &&
+        isNumRange(data.pressureMax, -100, 100) &&
+        data.pressureMax >= data.pressureMin &&
+        isNumRange(data.targetAch, 0, 100) &&
+        isStr(data.iotNodeId, 0, 64) &&
+        data.readinessStatus in ['ready', 'abnormal', 'maintenance', 'awaiting_data'] &&
+        data.hasReading is bool &&
+        isNumRange(data.latestTemp, -10, 50) &&
+        isNumRange(data.latestRh, 0, 100) &&
+        isNumRange(data.latestPressure, -100, 100) &&
+        isNumRange(data.latestAch, 0, 100) &&
+        isStr(data.latestInspectorName, 0, 100) &&
+        isStr(data.latestCheckDate, 0, 40) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEquipment(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'roomId', 'roomName', 'assetCode', 'name', 'category',
+          'brand', 'model', 'serialNumber', 'location', 'installDate', 'pmCycle',
+          'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'serviceGroup', 'areaType', 'departmentName', 'btuCapacity',
+          'buildingId', 'buildingName', 'floor',
+          'roomId', 'roomName', 'assetCode', 'durableGoodsNo', 'name', 'category',
+          'brand', 'model', 'serialNumber', 'location', 'installDate', 'pmCycle',
+          'status', 'vendorId', 'vendorName', 'cleaningCostPerCycle',
+          'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        (!('serviceGroup' in data) || data.serviceGroup in ['specialized', 'general']) &&
+        (!('areaType' in data) || data.areaType in ['', 'WARD', 'OFFICE', 'OPD_CLINIC', 'MEETING_SUPPORT', 'GENERAL_OTHER']) &&
+        (!('departmentName' in data) || isStr(data.departmentName, 0, 120)) &&
+        (!('btuCapacity' in data) || isNumRange(data.btuCapacity, 0, 500000)) &&
+        (!('buildingId' in data) || isOptionalId(data.buildingId)) &&
+        (!('buildingName' in data) || isStr(data.buildingName, 0, 120)) &&
+        (!('floor' in data) || isStr(data.floor, 0, 40)) &&
+        isOptionalId(data.roomId) &&
+        isStr(data.roomName, 0, 120) &&
+        isStr(data.assetCode, 1, 40) && data.assetCode.matches('^[A-Za-z0-9\\-_/]+$') &&
+        (!('durableGoodsNo' in data) || isStr(data.durableGoodsNo, 0, 64)) &&
+        isStr(data.name, 1, 120) &&
+        data.category in [
+          'AHU', 'FCU', 'HEPA_UNIT', 'EXHAUST_FAN', 'SUPPLY_FAN', 'DP_MONITOR', 'CHILLER_VALVE',
+          'SPLIT_WALL', 'CASSETTE', 'CEILING_SUSPENDED', 'DUCT_CONCEALED', 'FLOOR_STANDING', 'VRF_VRV'
+        ] &&
+        isStr(data.brand, 1, 80) &&
+        isStr(data.model, 1, 80) &&
+        isStr(data.serialNumber, 0, 80) &&
+        isStr(data.location, 1, 120) &&
+        isStr(data.installDate, 0, 20) &&
+        data.pmCycle in ['daily', 'weekly', 'monthly', 'quarterly', 'semi_annual', 'annual'] &&
+        data.status in ['operational', 'warning', 'fault', 'maintenance', 'retired'] &&
+        (!('vendorId' in data) || isOptionalId(data.vendorId)) &&
+        (!('vendorName' in data) || isStr(data.vendorName, 0, 150)) &&
+        (!('cleaningCostPerCycle' in data) || isNumRange(data.cleaningCostPerCycle, 0, 10000000)) &&
+        isStr(data.notes, 0, 500) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInspection(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'roomId', 'roomName', 'roomType', 'checkDate', 'checkShift', 'sourceType',
+          'temperature', 'humidity', 'differentialPressure', 'airChanges',
+          'ahuStatus', 'supplyFanStatus', 'exhaustFanStatus',
+          'preFilterStatus', 'mediumFilterStatus', 'hepaFilterStatus',
+          'noiseVibrationStatus', 'drainLeakStatus', 'pressureGaugeStatus',
+          'alarmSystemStatus', 'doorSealStatus', 'overallStatus', 'abnormalReasons',
+          'inspectorName', 'notes', 'createdBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'roomId', 'roomName', 'roomType', 'checkDate', 'checkShift', 'sourceType',
+          'temperature', 'humidity', 'differentialPressure', 'airChanges',
+          'ahuStatus', 'supplyFanStatus', 'exhaustFanStatus',
+          'preFilterStatus', 'mediumFilterStatus', 'hepaFilterStatus',
+          'noiseVibrationStatus', 'drainLeakStatus', 'pressureGaugeStatus',
+          'alarmSystemStatus', 'doorSealStatus', 'overallStatus', 'abnormalReasons',
+          'inspectorName', 'notes', 'createdBy', 'createdAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        isValidId(data.roomId) &&
+        isStr(data.roomName, 1, 120) &&
+        data.roomType in ['OR', 'NEGATIVE_PRESSURE', 'POSITIVE_PRESSURE', 'CLEANROOM', 'OTHER'] &&
+        isStr(data.checkDate, 10, 20) && data.checkDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.checkShift in ['morning', 'afternoon', 'night'] &&
+        data.sourceType in ['manual', 'iot_sensor'] &&
+        isNumRange(data.temperature, -10, 50) &&
+        isNumRange(data.humidity, 0, 100) &&
+        isNumRange(data.differentialPressure, -100, 100) &&
+        isNumRange(data.airChanges, 0, 100) &&
+        data.ahuStatus in ['normal', 'abnormal', 'off', 'na'] &&
+        data.supplyFanStatus in ['normal', 'abnormal', 'off', 'na'] &&
+        data.exhaustFanStatus in ['normal', 'abnormal', 'off', 'na'] &&
+        data.preFilterStatus in ['clean', 'dirty', 'replace', 'na'] &&
+        data.mediumFilterStatus in ['clean', 'dirty', 'replace', 'na'] &&
+        data.hepaFilterStatus in ['clean', 'dirty', 'replace', 'na'] &&
+        data.noiseVibrationStatus in ['normal', 'abnormal', 'na'] &&
+        data.drainLeakStatus in ['normal', 'leak', 'na'] &&
+        data.pressureGaugeStatus in ['normal', 'abnormal', 'na'] &&
+        data.alarmSystemStatus in ['normal', 'abnormal', 'na'] &&
+        data.doorSealStatus in ['normal', 'leak', 'na'] &&
+        data.overallStatus in ['normal', 'abnormal'] &&
+        isStr(data.abnormalReasons, 0, 500) &&
+        isStr(data.inspectorName, 1, 100) &&
+        isStr(data.notes, 0, 600) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPmPlan(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'roomId', 'roomName', 'equipmentId', 'equipmentName',
+          'title', 'frequency', 'checklistSummary', 'dueDate', 'assignedTo',
+          'status', 'completedDate', 'completedBy', 'resultNotes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'serviceGroup', 'buildingId', 'buildingName', 'floor', 'departmentName',
+          'roomId', 'roomName', 'equipmentId', 'equipmentName',
+          'title', 'frequency', 'checklistSummary', 'dueDate', 'assignedTo',
+          'status', 'completedDate', 'completedBy', 'resultNotes',
+          'vendorId', 'vendorName', 'serviceCost',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        (!('serviceGroup' in data) || data.serviceGroup in ['specialized', 'general']) &&
+        (!('buildingId' in data) || isOptionalId(data.buildingId)) &&
+        (!('buildingName' in data) || isStr(data.buildingName, 0, 120)) &&
+        (!('floor' in data) || isStr(data.floor, 0, 40)) &&
+        (!('departmentName' in data) || isStr(data.departmentName, 0, 120)) &&
+        isOptionalId(data.roomId) &&
+        isStr(data.roomName, 0, 120) &&
+        isOptionalId(data.equipmentId) &&
+        isStr(data.equipmentName, 0, 120) &&
+        isStr(data.title, 1, 150) &&
+        data.frequency in ['daily', 'weekly', 'monthly', 'quarterly', 'semi_annual', 'annual'] &&
+        isStr(data.checklistSummary, 1, 600) &&
+        isStr(data.dueDate, 10, 20) && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        isStr(data.assignedTo, 1, 100) &&
+        data.status in ['scheduled', 'in_progress', 'completed', 'cancelled'] &&
+        isStr(data.completedDate, 0, 20) &&
+        isStr(data.completedBy, 0, 100) &&
+        isStr(data.resultNotes, 0, 600) &&
+        (!('vendorId' in data) || isOptionalId(data.vendorId)) &&
+        (!('vendorName' in data) || isStr(data.vendorName, 0, 150)) &&
+        (!('serviceCost' in data) || isNumRange(data.serviceCost, 0, 10000000)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCmTicket(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'ticketCode', 'roomId', 'roomName', 'equipmentId', 'equipmentName',
+          'issueTitle', 'issueDescription', 'priority', 'status', 'reportedByName',
+          'assignedTo', 'rootCause', 'repairAction', 'partsUsed', 'resolvedByName',
+          'resolvedDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'ticketCode', 'serviceGroup', 'departmentName',
+          'buildingId', 'buildingName', 'floor',
+          'roomId', 'roomName', 'equipmentId', 'equipmentName',
+          'issueTitle', 'issueDescription', 'priority', 'status', 'reportedByName',
+          'assignedTo', 'rootCause', 'repairAction', 'partsUsed', 'resolvedByName',
+          'resolvedDate', 'vendorId', 'vendorName', 'repairCost',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        isStr(data.ticketCode, 1, 32) && data.ticketCode.matches('^[A-Za-z0-9\\-]+$') &&
+        (!('serviceGroup' in data) || data.serviceGroup in ['specialized', 'general']) &&
+        (!('departmentName' in data) || isStr(data.departmentName, 0, 120)) &&
+        (!('buildingId' in data) || isOptionalId(data.buildingId)) &&
+        (!('buildingName' in data) || isStr(data.buildingName, 0, 120)) &&
+        (!('floor' in data) || isStr(data.floor, 0, 40)) &&
+        isOptionalId(data.roomId) &&
+        isStr(data.roomName, 0, 120) &&
+        isOptionalId(data.equipmentId) &&
+        isStr(data.equipmentName, 0, 120) &&
+        isStr(data.issueTitle, 1, 150) &&
+        isStr(data.issueDescription, 1, 800) &&
+        data.priority in ['low', 'medium', 'high', 'critical'] &&
+        data.status in ['open', 'assigned', 'in_progress', 'resolved', 'closed'] &&
+        isStr(data.reportedByName, 1, 100) &&
+        isStr(data.assignedTo, 0, 100) &&
+        isStr(data.rootCause, 0, 500) &&
+        isStr(data.repairAction, 0, 800) &&
+        isStr(data.partsUsed, 0, 400) &&
+        isStr(data.resolvedByName, 0, 100) &&
+        isStr(data.resolvedDate, 0, 20) &&
+        (!('vendorId' in data) || isOptionalId(data.vendorId)) &&
+        (!('vendorName' in data) || isStr(data.vendorName, 0, 150)) &&
+        (!('repairCost' in data) || isNumRange(data.repairCost, 0, 10000000)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAlarm(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'roomId', 'roomName', 'parameter', 'measuredValue',
+          'standardRange', 'severity', 'message', 'status', 'acknowledgedBy',
+          'linkedCmTicketCode', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'roomId', 'roomName', 'parameter', 'measuredValue',
+          'standardRange', 'severity', 'message', 'status', 'acknowledgedBy',
+          'linkedCmTicketCode', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        isValidId(data.roomId) &&
+        isStr(data.roomName, 1, 120) &&
+        data.parameter in ['temperature', 'humidity', 'pressure', 'ach', 'equipment', 'composite'] &&
+        isStr(data.measuredValue, 1, 80) &&
+        isStr(data.standardRange, 1, 80) &&
+        data.severity in ['warning', 'critical'] &&
+        isStr(data.message, 1, 400) &&
+        data.status in ['active', 'acknowledged', 'resolved'] &&
+        isStr(data.acknowledgedBy, 0, 100) &&
+        isStr(data.linkedCmTicketCode, 0, 32) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Match Rules
+    // =========================================================================
+
+    // 1. Admins (Admin-only management)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create: if isValidId(userId) && isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. Staff Profiles (Owner or Admin only; least-privilege self-registration)
+    match /staff/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(userId) &&
+        isValidStaffProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().uid == userId) ||
+          (isOwner(userId) &&
+            incoming().uid == request.auth.uid &&
+            incoming().role == 'viewer' &&
+            (!('accountStatus' in incoming()) || incoming().accountStatus == 'active'))
+        );
+      allow update: if isValidId(userId) && isValidStaffProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) &&
+           incoming().role == existing().role &&
+           (!('accountStatus' in incoming()) ||
+             ('accountStatus' in existing() && incoming().accountStatus == existing().accountStatus)) &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'displayName', 'department', 'positionTitle', 'requestedRole', 'updatedAt'
+           ]))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2b. Building & Floor Registry (Engineer & Admin write; Active Staff read)
+    match /buildings/{buildingId} {
+      allow get: if isValidId(buildingId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(buildingId) &&
+        isValidBuilding(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isEngineerOrAdmin(incoming().hospitalId);
+      allow update: if isValidId(buildingId) &&
+        isValidBuilding(incoming()) &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isEngineerOrAdmin(existing().hospitalId) && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'name', 'zone', 'totalFloors', 'floors', 'notes', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(buildingId) && isAdmin();
+    }
+
+    // 2c. Maintenance Vendors / Contractors Registry (Engineer & Admin write; Active Staff read)
+    match /vendors/{vendorId} {
+      allow get: if isValidId(vendorId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(vendorId) &&
+        isValidVendor(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isEngineerOrAdmin(incoming().hospitalId);
+      allow update: if isValidId(vendorId) &&
+        isValidVendor(incoming()) &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isEngineerOrAdmin(existing().hospitalId) && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'name', 'contractNo', 'contactPerson', 'phone',
+            'serviceScope', 'contractStart', 'contractEnd', 'status', 'notes', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(vendorId) && isAdmin();
+    }
+
+    // 3. Controlled Rooms
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(roomId) &&
+        isValidRoom(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isEngineerOrAdmin(incoming().hospitalId);
+      allow update: if isValidId(roomId) &&
+        isValidRoom(incoming()) &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          // Action 1: Update latest reading snapshot after daily inspection (Tech / Engineer)
+          (isTechOrAbove(existing().hospitalId) &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'readinessStatus', 'hasReading', 'latestTemp', 'latestRh',
+             'latestPressure', 'latestAch', 'latestInspectorName',
+             'latestCheckDate', 'updatedAt'
+           ])) ||
+          // Action 2: Update engineering standards & room config (Engineer only)
+          (isEngineerOrAdmin(existing().hospitalId) &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'code', 'name', 'buildingId', 'building', 'floor', 'roomType', 'pressureMode',
+             'tempMin', 'tempMax', 'rhMin', 'rhMax', 'pressureMin',
+             'pressureMax', 'targetAch', 'iotNodeId', 'readinessStatus', 'updatedAt'
+           ]))
+        );
+      allow delete: if isValidId(roomId) && isAdmin();
+    }
+
+    // 4. HVAC Equipment Registry
+    match /equipment/{equipmentId} {
+      allow get: if isValidId(equipmentId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(equipmentId) &&
+        isValidEquipment(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isEngineerOrAdmin(incoming().hospitalId) && (
+          (incoming().roomId != '' && roomExists(incoming().roomId)) ||
+          (incoming().roomId == '' && 'buildingName' in incoming() && incoming().buildingName.size() >= 1)
+        );
+      allow update: if isValidId(equipmentId) &&
+        isValidEquipment(incoming()) &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (incoming().roomId != '' && roomExists(incoming().roomId)) ||
+          (incoming().roomId == '' && 'buildingName' in incoming() && incoming().buildingName.size() >= 1)
+        ) && (
+          isAdmin() ||
+          // Action 1: Update operational status & notes (Tech / Engineer)
+          (isTechOrAbove(existing().hospitalId) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])) ||
+          // Action 2: Update full asset metadata (Engineer)
+          (isEngineerOrAdmin(existing().hospitalId) &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'serviceGroup', 'areaType', 'departmentName', 'btuCapacity',
+             'buildingId', 'buildingName', 'floor',
+             'roomId', 'roomName', 'assetCode', 'durableGoodsNo', 'name', 'category',
+             'brand', 'model', 'serialNumber', 'location', 'installDate',
+             'pmCycle', 'status', 'vendorId', 'vendorName', 'cleaningCostPerCycle',
+             'notes', 'updatedAt'
+           ]))
+        );
+      allow delete: if isValidId(equipmentId) && isAdmin();
+    }
+
+    // 5. Daily Engineering Inspections (Append-Only Audit Trail; Tech / Engineer / Admin create)
+    match /inspections/{inspectionId} {
+      allow get: if isValidId(inspectionId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(inspectionId) &&
+        isValidInspection(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isTechOrAbove(incoming().hospitalId) &&
+        roomExists(incoming().roomId);
+      allow update: if false;
+      allow delete: if isValidId(inspectionId) && isAdmin();
+    }
+
+    // 6. Preventive Maintenance (PM) Plans
+    match /pmPlans/{pmId} {
+      allow get: if isValidId(pmId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(pmId) &&
+        isValidPmPlan(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().status in ['scheduled', 'in_progress', 'completed']) &&
+        isTechOrAbove(incoming().hospitalId) && (
+          (incoming().roomId != '' && roomExists(incoming().roomId)) ||
+          (incoming().roomId == '' && 'buildingName' in incoming() && incoming().buildingName.size() >= 1 &&
+            (!('buildingId' in incoming()) || incoming().buildingId == '' || buildingExists(incoming().buildingId)))
+        );
+      allow update: if isValidId(pmId) &&
+        isValidPmPlan(incoming()) &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTechOrAbove(existing().hospitalId) && (
+          isAdmin() ||
+          (existing().status in ['scheduled', 'in_progress'] && (
+            // Action 1: Start or complete PM execution with vendor and service cost
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'completedDate', 'completedBy', 'resultNotes',
+              'vendorId', 'vendorName', 'serviceCost', 'updatedAt'
+            ]) ||
+            // Action 2: Reschedule or reassign PM plan
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'frequency', 'checklistSummary', 'dueDate', 'assignedTo',
+              'vendorId', 'vendorName', 'serviceCost', 'updatedAt'
+            ]) ||
+            // Action 3: Relational sync when parent building, room, equipment, or vendor is updated/unlinked
+            (
+              ((incoming().roomId != '' && roomExists(incoming().roomId)) ||
+               (incoming().roomId == '' && 'buildingName' in incoming() && incoming().buildingName.size() >= 1 &&
+                 (!('buildingId' in incoming()) || incoming().buildingId == '' || buildingExists(incoming().buildingId)))) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'serviceGroup', 'buildingId', 'buildingName', 'floor', 'departmentName',
+                'roomId', 'roomName', 'equipmentId', 'equipmentName',
+                'vendorId', 'vendorName', 'updatedAt'
+              ])
+            )
+          ))
+        );
+      allow delete: if isValidId(pmId) && isAdmin();
+    }
+
+    // 7. Corrective Maintenance (CM) Tickets
+    match /cmTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(ticketId) &&
+        isValidCmTicket(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().status in ['open', 'assigned', 'in_progress', 'resolved']) &&
+        isTechOrAbove(incoming().hospitalId) && (
+          (incoming().roomId != '' && roomExists(incoming().roomId)) ||
+          (incoming().roomId == '' && 'buildingName' in incoming() && incoming().buildingName.size() >= 1 &&
+            (!('buildingId' in incoming()) || incoming().buildingId == '' || buildingExists(incoming().buildingId)))
+        );
+      allow update: if isValidId(ticketId) &&
+        isValidCmTicket(incoming()) &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().ticketCode == existing().ticketCode &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTechOrAbove(existing().hospitalId) && (
+          isAdmin() ||
+          (existing().status != 'closed' && (
+            // Action 1: Assign technician and update priority
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'assignedTo', 'priority', 'status', 'vendorId', 'vendorName', 'updatedAt'
+            ]) ||
+            // Action 2: Record repair progress, resolution, vendor/cost, or close ticket
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'assignedTo', 'rootCause', 'repairAction',
+              'partsUsed', 'resolvedByName', 'resolvedDate',
+              'vendorId', 'vendorName', 'repairCost', 'updatedAt'
+            ]) ||
+            // Action 3: Relational sync when parent building, room, equipment, or vendor is updated/unlinked
+            (
+              ((incoming().roomId != '' && roomExists(incoming().roomId)) ||
+               (incoming().roomId == '' && 'buildingName' in incoming() && incoming().buildingName.size() >= 1 &&
+                 (!('buildingId' in incoming()) || incoming().buildingId == '' || buildingExists(incoming().buildingId)))) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'serviceGroup', 'departmentName',
+                'buildingId', 'buildingName', 'floor', 'roomId', 'roomName',
+                'equipmentId', 'equipmentName', 'vendorId', 'vendorName', 'updatedAt'
+              ])
+            )
+          ))
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    // 8. Engineering Alarms
+    match /alarms/{alarmId} {
+      allow get: if isValidId(alarmId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(alarmId) &&
+        isValidAlarm(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().status == 'active') &&
+        isTechOrAbove(incoming().hospitalId) &&
+        roomExists(incoming().roomId);
+      allow update: if isValidId(alarmId) &&
+        isValidAlarm(incoming()) &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().roomId == existing().roomId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTechOrAbove(existing().hospitalId) && (
+          isAdmin() ||
+          (existing().status != 'resolved' && (
+            // Action 1: Acknowledge, link CM ticket, or resolve alarm
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'acknowledgedBy', 'linkedCmTicketCode', 'updatedAt'
+            ]) ||
+            // Action 2: Relational sync when parent room name changes
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'roomName', 'updatedAt'
+            ])
+          ))
+        );
+      allow delete: if isValidId(alarmId) && isAdmin();
+    }
+  }
+}
