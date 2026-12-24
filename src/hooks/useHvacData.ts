@@ -21,6 +21,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -61,6 +62,8 @@ import {
   type AccountStatus,
   type AcServiceGroup,
   type AdminUserRecord,
+  type CleaningPlan2570Record,
+  type CleaningPlan2570Status,
   type CmPriority,
   type CmStatus,
   type CmTicket,
@@ -258,11 +261,14 @@ export function useHvacData() {
   const [pmPlans, setPmPlans] = useState<PmPlan[]>([]);
   const [cmTickets, setCmTickets] = useState<CmTicket[]>([]);
   const [alarms, setAlarms] = useState<EngineeringAlarm[]>([]);
+  const [cleaningPlan2570Records, setCleaningPlan2570Records] = useState<CleaningPlan2570Record[]>([]);
   const [staffList, setStaffList] = useState<StaffProfile[]>([]);
   const [adminRecords, setAdminRecords] = useState<AdminUserRecord[]>([]);
 
   const pendingRegisterMetaRef = useRef<StaffRegistrationMeta | undefined>(undefined);
 
+  const isAccountPending =
+    !isAdmin && (staffProfile?.accountStatus || 'active') === 'pending';
   const isAccountSuspended =
     !isAdmin && (staffProfile?.accountStatus || 'active') === 'suspended';
 
@@ -374,9 +380,18 @@ export function useHvacData() {
     };
   }, [authReady, staffReady, user, isAdmin]);
 
-  // Firestore Real-Time Subscriptions (Gated on authReady + staffReady + active status)
+  // Firestore Real-Time Subscriptions (Gated on authReady + staffReady + active approved status)
   useEffect(() => {
-    if (!authReady || !staffReady || !user || isAccountSuspended) {
+    if (!authReady || !staffReady || !user || isAccountPending || isAccountSuspended) {
+      setBuildings([]);
+      setVendors([]);
+      setRooms([]);
+      setEquipment([]);
+      setInspections([]);
+      setPmPlans([]);
+      setCmTickets([]);
+      setAlarms([]);
+      setCleaningPlan2570Records([]);
       setDataLoading(false);
       return;
     }
@@ -385,7 +400,7 @@ export function useHvacData() {
     let loadedCount = 0;
     const markLoaded = () => {
       loadedCount += 1;
-      if (loadedCount >= 8) setDataLoading(false);
+      if (loadedCount >= 9) setDataLoading(false);
     };
 
     const unsubBuildings = onSnapshot(
@@ -529,6 +544,22 @@ export function useHvacData() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'alarms')
     );
 
+    const unsubCleaningPlan2570 = onSnapshot(
+      query(
+        collection(db, 'cleaningPlan2570'),
+        where('hospitalId', '==', HOSPITAL_ID),
+        limit(300)
+      ),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<CleaningPlan2570Record, 'id'>) }))
+          .sort((a, b) => a.itemNo - b.itemNo);
+        setCleaningPlan2570Records(list);
+        markLoaded();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'cleaningPlan2570')
+    );
+
     return () => {
       unsubBuildings();
       unsubVendors();
@@ -538,8 +569,9 @@ export function useHvacData() {
       unsubPm();
       unsubCm();
       unsubAlarms();
+      unsubCleaningPlan2570();
     };
-  }, [authReady, staffReady, user, isAccountSuspended]);
+  }, [authReady, staffReady, user, isAccountPending, isAccountSuspended]);
 
   const loginWithGoogle = useCallback(async () => {
     setAuthError(null);
@@ -1971,6 +2003,22 @@ export function useHvacData() {
     [user, staffProfile, vendors]
   );
 
+  const deletePmPlan = useCallback(
+    async (pmId: string) => {
+      if (!user || !isAdmin) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถลบแผน PM ได้');
+      }
+      if (!pmId) return;
+      try {
+        await deleteDoc(doc(db, 'pmPlans', pmId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `pmPlans/${pmId}`);
+        throw err;
+      }
+    },
+    [user, isAdmin]
+  );
+
   const createCmTicket = useCallback(
     async (input: CmFormInput) => {
       if (!user) return '';
@@ -2096,6 +2144,12 @@ export function useHvacData() {
         resolvedByName: string;
         vendorId: string;
         repairCost: number;
+        issueTitle?: string;
+        issueDescription?: string;
+        priority?: CmPriority;
+        reportedByName?: string;
+        departmentName?: string;
+        resolvedDate?: string;
       }
     ) => {
       const today = todayIsoDate();
@@ -2106,30 +2160,82 @@ export function useHvacData() {
         : updates.vendorId === ''
           ? ''
           : ticket.vendorName || '';
+      const payload: Record<string, unknown> = {
+        status: updates.status,
+        assignedTo: sanitizeString(updates.assignedTo, FIELD_LIMITS.inspectorName.max),
+        rootCause: sanitizeString(updates.rootCause, FIELD_LIMITS.shortNotes.max),
+        repairAction: sanitizeString(updates.repairAction, FIELD_LIMITS.issueDescription.max),
+        partsUsed: sanitizeString(updates.partsUsed, 400),
+        resolvedByName: isDone
+          ? sanitizeString(
+              updates.resolvedByName || updates.assignedTo || staffProfile?.displayName || 'ช่างซ่อมบำรุง',
+              FIELD_LIMITS.inspectorName.max
+            )
+          : sanitizeString(updates.resolvedByName, FIELD_LIMITS.inspectorName.max),
+        resolvedDate:
+          isAdmin && updates.resolvedDate !== undefined
+            ? sanitizeString(updates.resolvedDate, 20)
+            : isDone
+              ? ticket.resolvedDate || today
+              : ticket.resolvedDate,
+        vendorId: updates.vendorId || '',
+        vendorName: sanitizeString(resolvedVendorName, FIELD_LIMITS.vendorName.max),
+        repairCost: clampNumber(updates.repairCost || 0, 0, 10000000),
+        updatedAt: serverTimestamp(),
+      };
+
+      // Admin-only full ticket metadata edits (preserves strict affectedKeys for non-admin staff)
+      if (isAdmin) {
+        if (updates.issueTitle !== undefined) {
+          payload.issueTitle = sanitizeString(
+            updates.issueTitle || ticket.issueTitle,
+            FIELD_LIMITS.title.max
+          );
+        }
+        if (updates.issueDescription !== undefined) {
+          payload.issueDescription = sanitizeString(
+            updates.issueDescription || ticket.issueDescription,
+            FIELD_LIMITS.issueDescription.max
+          );
+        }
+        if (updates.priority !== undefined) {
+          payload.priority = updates.priority;
+        }
+        if (updates.reportedByName !== undefined) {
+          payload.reportedByName = sanitizeString(
+            updates.reportedByName || ticket.reportedByName,
+            FIELD_LIMITS.inspectorName.max
+          );
+        }
+        if (updates.departmentName !== undefined) {
+          payload.departmentName = sanitizeString(updates.departmentName, 120);
+        }
+      }
+
       try {
-        await updateDoc(doc(db, 'cmTickets', ticket.id), {
-          status: updates.status,
-          assignedTo: sanitizeString(updates.assignedTo, FIELD_LIMITS.inspectorName.max),
-          rootCause: sanitizeString(updates.rootCause, FIELD_LIMITS.shortNotes.max),
-          repairAction: sanitizeString(updates.repairAction, FIELD_LIMITS.issueDescription.max),
-          partsUsed: sanitizeString(updates.partsUsed, 400),
-          resolvedByName: isDone
-            ? sanitizeString(
-                updates.resolvedByName || updates.assignedTo || staffProfile?.displayName || 'ช่างซ่อมบำรุง',
-                FIELD_LIMITS.inspectorName.max
-              )
-            : sanitizeString(updates.resolvedByName, FIELD_LIMITS.inspectorName.max),
-          resolvedDate: isDone ? ticket.resolvedDate || today : ticket.resolvedDate,
-          vendorId: updates.vendorId || '',
-          vendorName: sanitizeString(resolvedVendorName, FIELD_LIMITS.vendorName.max),
-          repairCost: clampNumber(updates.repairCost || 0, 0, 10000000),
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(doc(db, 'cmTickets', ticket.id), payload);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `cmTickets/${ticket.id}`);
+        throw err;
       }
     },
-    [staffProfile, vendors]
+    [staffProfile, vendors, isAdmin]
+  );
+
+  const deleteCmTicket = useCallback(
+    async (ticketId: string) => {
+      if (!user || !isAdmin) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถลบใบแจ้งซ่อม CM ได้');
+      }
+      if (!ticketId) return;
+      try {
+        await deleteDoc(doc(db, 'cmTickets', ticketId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `cmTickets/${ticketId}`);
+        throw err;
+      }
+    },
+    [user, isAdmin]
   );
 
   const updateAlarmStatus = useCallback(
@@ -2150,10 +2256,189 @@ export function useHvacData() {
     [staffProfile, user]
   );
 
+  const updateCleaningPlan2570Item = useCallback(
+    async (
+      planItemId: string,
+      itemNo: number,
+      updates: {
+        status: CleaningPlan2570Status;
+        completedDate?: string;
+        checkedBy?: string;
+        vendorName?: string;
+        actualCost?: number;
+        notes?: string;
+      }
+    ) => {
+      if (!user) return;
+      const existing = cleaningPlan2570Records.find((r) => r.planItemId === planItemId || r.id === planItemId);
+      const actor =
+        staffProfile?.displayName || user.displayName || 'เจ้าหน้าที่วิศวกรรม';
+      const resolvedCompletedDate =
+        updates.status === 'completed'
+          ? sanitizeString(updates.completedDate || todayIsoDate(), 20)
+          : sanitizeString(updates.completedDate ?? (existing?.completedDate || ''), 20);
+      const resolvedCheckedBy =
+        updates.status === 'completed'
+          ? sanitizeString(updates.checkedBy || actor, FIELD_LIMITS.inspectorName.max)
+          : sanitizeString(updates.checkedBy ?? (existing?.checkedBy || ''), FIELD_LIMITS.inspectorName.max);
+      const resolvedVendorName = sanitizeString(
+        updates.vendorName ?? (existing?.vendorName || ''),
+        FIELD_LIMITS.vendorName.max
+      );
+      const resolvedActualCost = clampNumber(
+        updates.actualCost ?? (existing?.actualCost || 0),
+        0,
+        10000000
+      );
+      const resolvedNotes = sanitizeString(
+        updates.notes ?? (existing?.notes || ''),
+        FIELD_LIMITS.notes.max
+      );
+
+      if (existing) {
+        if (!isAdmin && existing.status === 'completed') {
+          return;
+        }
+        try {
+          await updateDoc(doc(db, 'cleaningPlan2570', planItemId), {
+            status: updates.status,
+            completedDate: resolvedCompletedDate,
+            checkedBy: resolvedCheckedBy,
+            vendorName: resolvedVendorName,
+            actualCost: resolvedActualCost,
+            notes: resolvedNotes,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `cleaningPlan2570/${planItemId}`);
+        }
+      } else {
+        try {
+          await setDoc(doc(db, 'cleaningPlan2570', planItemId), {
+            hospitalId: HOSPITAL_ID,
+            planItemId,
+            itemNo,
+            status: updates.status,
+            completedDate: resolvedCompletedDate,
+            checkedBy: resolvedCheckedBy,
+            vendorName: resolvedVendorName,
+            actualCost: resolvedActualCost,
+            notes: resolvedNotes,
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `cleaningPlan2570/${planItemId}`);
+        }
+      }
+    },
+    [user, staffProfile, cleaningPlan2570Records, isAdmin]
+  );
+
+  const batchUpdateCleaningPlan2570Items = useCallback(
+    async (
+      targets: { id: string; itemNo: number; plannedAmount: number }[],
+      updates: {
+        status: CleaningPlan2570Status;
+        completedDate?: string;
+        checkedBy?: string;
+        vendorName?: string;
+        notes?: string;
+      }
+    ): Promise<number> => {
+      if (!user || targets.length === 0) return 0;
+      const existingMap = new Map(
+        cleaningPlan2570Records.map((r) => [r.planItemId || r.id, r])
+      );
+      const actor =
+        staffProfile?.displayName || user.displayName || 'เจ้าหน้าที่วิศวกรรม';
+      const defaultDate = todayIsoDate();
+
+      const eligible = targets.filter((t) => {
+        const existing = existingMap.get(t.id);
+        if (!isAdmin && existing?.status === 'completed') return false;
+        return true;
+      });
+      if (eligible.length === 0) return 0;
+
+      const chunkSize = 400;
+      try {
+        for (let i = 0; i < eligible.length; i += chunkSize) {
+          const chunk = eligible.slice(i, i + chunkSize);
+          const batch = writeBatch(db);
+          for (const item of chunk) {
+            const existing = existingMap.get(item.id);
+            const ref = doc(db, 'cleaningPlan2570', item.id);
+            const completedDate =
+              updates.status === 'completed'
+                ? sanitizeString(updates.completedDate || defaultDate, 20)
+                : sanitizeString(updates.completedDate ?? (existing?.completedDate || ''), 20);
+            const checkedBy =
+              updates.status === 'completed'
+                ? sanitizeString(updates.checkedBy || actor, FIELD_LIMITS.inspectorName.max)
+                : sanitizeString(updates.checkedBy ?? (existing?.checkedBy || ''), FIELD_LIMITS.inspectorName.max);
+            const vendorName = sanitizeString(
+              updates.vendorName !== undefined ? updates.vendorName : (existing?.vendorName || ''),
+              FIELD_LIMITS.vendorName.max
+            );
+            const actualCost =
+              updates.status === 'completed'
+                ? clampNumber(
+                    existing?.actualCost && existing.actualCost > 0
+                      ? existing.actualCost
+                      : item.plannedAmount,
+                    0,
+                    10000000
+                  )
+                : clampNumber(existing?.actualCost || 0, 0, 10000000);
+            const notes = sanitizeString(
+              updates.notes !== undefined ? updates.notes : (existing?.notes || ''),
+              FIELD_LIMITS.notes.max
+            );
+
+            if (existing) {
+              batch.update(ref, {
+                status: updates.status,
+                completedDate,
+                checkedBy,
+                vendorName,
+                actualCost,
+                notes,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              batch.set(ref, {
+                hospitalId: HOSPITAL_ID,
+                planItemId: item.id,
+                itemNo: item.itemNo,
+                status: updates.status,
+                completedDate,
+                checkedBy,
+                vendorName,
+                actualCost,
+                notes,
+                createdBy: user.uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+          await batch.commit();
+        }
+        return eligible.length;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'cleaningPlan2570/batch');
+      }
+    },
+    [user, staffProfile, cleaningPlan2570Records, isAdmin]
+  );
+
   return {
     user,
     staffProfile,
     isAdmin,
+    isAccountPending,
     isAccountSuspended,
     permissions,
     staffList,
@@ -2173,6 +2458,7 @@ export function useHvacData() {
     pmPlans,
     cmTickets,
     alarms,
+    cleaningPlan2570Records,
     loginWithGoogle,
     loginWithEmail,
     registerWithEmail,
@@ -2201,8 +2487,12 @@ export function useHvacData() {
     recordInspection,
     createPmPlan,
     updatePmExecution,
+    deletePmPlan,
     createCmTicket,
     updateCmTicket,
+    deleteCmTicket,
     updateAlarmStatus,
+    updateCleaningPlan2570Item,
+    batchUpdateCleaningPlan2570Items,
   };
 }

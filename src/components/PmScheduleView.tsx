@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -8,10 +9,12 @@ import {
   Download,
   Eye,
   FileText,
+  History,
   Play,
   Plus,
   RotateCcw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { PmFormInput } from '../hooks/useHvacData';
@@ -47,7 +50,10 @@ import {
 } from '../lib/validation';
 import type {
   AcServiceGroup,
+  CmTicket,
   ControlledRoom,
+  DailyInspection,
+  EngineeringAlarm,
   HospitalBuilding,
   HvacEquipment,
   MaintenanceVendor,
@@ -55,6 +61,7 @@ import type {
   PmPlan,
   PmStatus,
 } from '../types/hvac';
+import { EquipmentHistoryModal } from './EquipmentHistoryModal';
 import { ViewModeSwitcher, useViewMode } from './ViewModeSwitcher';
 
 interface PmScheduleViewProps {
@@ -63,7 +70,11 @@ interface PmScheduleViewProps {
   equipment: HvacEquipment[];
   vendors: MaintenanceVendor[];
   pmPlans: PmPlan[];
+  cmTickets?: CmTicket[];
+  inspections?: DailyInspection[];
+  alarms?: EngineeringAlarm[];
   defaultStaffName: string;
+  isAdmin?: boolean;
   importingPm2570: boolean;
   onImportAirbornPm2570: () => Promise<ImportAirbornResult | null>;
   onCreatePmPlan: (input: PmFormInput) => Promise<void>;
@@ -76,6 +87,7 @@ interface PmScheduleViewProps {
     vendorId?: string,
     serviceCost?: number
   ) => Promise<void>;
+  onDeletePmPlan?: (pmId: string) => Promise<void>;
 }
 
 export function PmScheduleView({
@@ -84,11 +96,16 @@ export function PmScheduleView({
   equipment,
   vendors,
   pmPlans,
+  cmTickets = [],
+  inspections = [],
+  alarms = [],
   defaultStaffName,
+  isAdmin = false,
   importingPm2570,
   onImportAirbornPm2570,
   onCreatePmPlan,
   onUpdatePmExecution,
+  onDeletePmPlan,
 }: PmScheduleViewProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'overdue' | 'completed'>(
     'all'
@@ -107,6 +124,12 @@ export function PmScheduleView({
   const [previewDoc, setPreviewDoc] = useState<AirbornPmContractDoc | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [viewMode, setViewMode] = useViewMode('pm_schedule', 'table');
+  const [historyEq, setHistoryEq] = useState<HvacEquipment | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PmPlan | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+
+  const canDeletePm = Boolean(isAdmin && onDeletePmPlan);
 
   const today = todayIsoDate();
 
@@ -326,8 +349,41 @@ export function PmScheduleView({
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !onDeletePmPlan) return;
+    setSaving(true);
+    setDeleteError(null);
+    try {
+      await onDeletePmPlan(deleteTarget.id);
+      setActionNotice(`ลบแผน PM "${deleteTarget.title}" เรียบร้อยแล้ว`);
+      setDeleteTarget(null);
+      window.setTimeout(() => setActionNotice(null), 4000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ไม่สามารถลบแผน PM ได้ กรุณาลองใหม่อีกครั้ง';
+      setDeleteError(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {actionNotice && (
+        <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3 text-xs text-emerald-800">
+          <span className="font-medium inline-flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {actionNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+            aria-label="ปิดข้อความแจ้งเตือน"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-slate-900">
@@ -682,6 +738,9 @@ export function PmScheduleView({
                   const isOverdue = isPending && plan.dueDate < today;
                   const planLoc = resolvePmPlanLocation(plan, roomMap, equipmentMap);
                   const planGroup = getPmServiceGroup(plan, equipmentMap);
+                  const linkedEq =
+                    (plan.equipmentId ? equipmentMap.get(plan.equipmentId) : undefined) ||
+                    (plan.roomId ? equipment.find((e) => e.roomId === plan.roomId) : undefined);
 
                   return (
                     <tr key={plan.id} className="hover:bg-slate-50">
@@ -732,6 +791,16 @@ export function PmScheduleView({
                         <p className="text-slate-500 mt-0.5">
                           {plan.equipmentName || (planGroup === 'general' ? 'ล้างแอร์ประจำรอบ' : 'ทั้งระบบห้อง')}
                         </p>
+                        {linkedEq && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryEq(linkedEq)}
+                            className="inline-flex items-center gap-1 mt-1 text-[11px] font-medium text-teal-700 hover:text-teal-900 hover:underline cursor-pointer"
+                          >
+                            <History className="w-3 h-3" />
+                            <span>ดูประวัติเครื่อง</span>
+                          </button>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-xs text-slate-700 whitespace-nowrap">
                         {PM_FREQUENCY_LABELS[plan.frequency]}
@@ -765,30 +834,46 @@ export function PmScheduleView({
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        {isPending ? (
-                          <div className="inline-flex items-center gap-2">
-                            {plan.status === 'scheduled' && (
+                        <div className="inline-flex items-center gap-1.5">
+                          {isPending ? (
+                            <>
+                              {plan.status === 'scheduled' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openExecModal(plan, 'in_progress')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 border border-blue-200 rounded-md hover:bg-blue-50 cursor-pointer"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  <span>เริ่มงาน</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => openExecModal(plan, 'in_progress')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 border border-blue-200 rounded-md hover:bg-blue-50 cursor-pointer"
+                                onClick={() => openExecModal(plan, 'completed')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 cursor-pointer"
                               >
-                                <Play className="w-3 h-3" />
-                                <span>เริ่มงาน</span>
+                                <CalendarClock className="w-3 h-3" />
+                                <span>บันทึกปิด PM</span>
                               </button>
-                            )}
+                            </>
+                          ) : (
+                            <span className="text-xs text-slate-400">ปิดรอบแล้ว</span>
+                          )}
+                          {canDeletePm && (
                             <button
                               type="button"
-                              onClick={() => openExecModal(plan, 'completed')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 cursor-pointer"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget(plan);
+                              }}
+                              title="ลบแผน PM (Admin)"
+                              aria-label={`ลบแผน PM ${plan.title}`}
+                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
                             >
-                              <CalendarClock className="w-3 h-3" />
-                              <span>บันทึกปิด PM</span>
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-slate-400">ปิดรอบแล้ว</span>
-                        )}
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -812,6 +897,9 @@ export function PmScheduleView({
                   const isOverdue = isPending && plan.dueDate < today;
                   const planLoc = resolvePmPlanLocation(plan, roomMap, equipmentMap);
                   const planGroup = getPmServiceGroup(plan, equipmentMap);
+                  const linkedEq =
+                    (plan.equipmentId ? equipmentMap.get(plan.equipmentId) : undefined) ||
+                    (plan.roomId ? equipment.find((e) => e.roomId === plan.roomId) : undefined);
 
                   return (
                     <div
@@ -884,28 +972,54 @@ export function PmScheduleView({
                         <span className="text-[11px] text-slate-500 truncate">
                           ผู้รับผิดชอบ: {plan.assignedTo}
                         </span>
-                        {isPending ? (
-                          <div className="inline-flex items-center gap-1.5 shrink-0">
-                            {plan.status === 'scheduled' && (
-                              <button
-                                type="button"
-                                onClick={() => openExecModal(plan, 'in_progress')}
-                                className="px-2 py-1 text-[11px] font-medium text-blue-700 border border-blue-200 rounded-md hover:bg-blue-50 cursor-pointer"
-                              >
-                                เริ่มงาน
-                              </button>
-                            )}
+                        <div className="inline-flex items-center gap-1.5 shrink-0">
+                          {linkedEq && (
                             <button
                               type="button"
-                              onClick={() => openExecModal(plan, 'completed')}
-                              className="px-2.5 py-1 text-[11px] font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 cursor-pointer"
+                              onClick={() => setHistoryEq(linkedEq)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                             >
-                              ปิด PM
+                              <History className="w-3 h-3 text-teal-700" />
+                              <span>ประวัติ</span>
                             </button>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">ปิดรอบแล้ว</span>
-                        )}
+                          )}
+                          {isPending ? (
+                            <>
+                              {plan.status === 'scheduled' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openExecModal(plan, 'in_progress')}
+                                  className="px-2 py-1 text-[11px] font-medium text-blue-700 border border-blue-200 rounded-md hover:bg-blue-50 whitespace-nowrap cursor-pointer"
+                                >
+                                  เริ่มงาน
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openExecModal(plan, 'completed')}
+                                className="px-2.5 py-1 text-[11px] font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+                              >
+                                ปิด PM
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">ปิดรอบแล้ว</span>
+                          )}
+                          {canDeletePm && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget(plan);
+                              }}
+                              title="ลบแผน PM (Admin)"
+                              aria-label={`ลบแผน PM ${plan.title}`}
+                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -927,6 +1041,9 @@ export function PmScheduleView({
                 const isOverdue = isPending && plan.dueDate < today;
                 const planLoc = resolvePmPlanLocation(plan, roomMap, equipmentMap);
                 const planGroup = getPmServiceGroup(plan, equipmentMap);
+                const linkedEq =
+                  (plan.equipmentId ? equipmentMap.get(plan.equipmentId) : undefined) ||
+                  (plan.roomId ? equipment.find((e) => e.roomId === plan.roomId) : undefined);
 
                 return (
                   <div key={plan.id} className="p-4 sm:p-5 space-y-3 hover:bg-slate-50/60">
@@ -971,28 +1088,55 @@ export function PmScheduleView({
                         </p>
                       </div>
 
-                      {isPending && (
-                        <div className="inline-flex items-center gap-2 shrink-0">
-                          {plan.status === 'scheduled' && (
-                            <button
-                              type="button"
-                              onClick={() => openExecModal(plan, 'in_progress')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 border border-blue-200 rounded-md hover:bg-blue-50 cursor-pointer"
-                            >
-                              <Play className="w-3 h-3" />
-                              <span>เริ่มงาน</span>
-                            </button>
-                          )}
+                      <div className="inline-flex items-center gap-2 flex-wrap shrink-0">
+                        {linkedEq && (
                           <button
                             type="button"
-                            onClick={() => openExecModal(plan, 'completed')}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 cursor-pointer"
+                            onClick={() => setHistoryEq(linkedEq)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                           >
-                            <CalendarClock className="w-3 h-3" />
-                            <span>บันทึกปิด PM</span>
+                            <History className="w-3.5 h-3.5 text-teal-700" />
+                            <span>ประวัติเครื่อง</span>
                           </button>
-                        </div>
-                      )}
+                        )}
+                        {isPending && (
+                          <>
+                            {plan.status === 'scheduled' && (
+                              <button
+                                type="button"
+                                onClick={() => openExecModal(plan, 'in_progress')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 border border-blue-200 rounded-md hover:bg-blue-50 whitespace-nowrap cursor-pointer"
+                              >
+                                <Play className="w-3 h-3" />
+                                <span>เริ่มงาน</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openExecModal(plan, 'completed')}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+                            >
+                              <CalendarClock className="w-3 h-3" />
+                              <span>บันทึกปิด PM</span>
+                            </button>
+                          </>
+                        )}
+                        {canDeletePm && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget(plan);
+                            }}
+                            title="ลบแผน PM (Admin)"
+                            aria-label={`ลบแผน PM ${plan.title}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 border border-rose-200 rounded-md hover:bg-rose-50 whitespace-nowrap cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>ลบแผน</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50/70 border border-slate-200/80 rounded-lg p-3 text-xs">
@@ -1580,6 +1724,93 @@ export function PmScheduleView({
               title={previewDoc.fileName}
               className="w-full flex-1 border-0 bg-slate-100"
             />
+          </div>
+        </div>
+      )}
+
+      {historyEq && (
+        <EquipmentHistoryModal
+          equipment={historyEq}
+          rooms={rooms}
+          pmPlans={pmPlans}
+          cmTickets={cmTickets}
+          inspections={inspections}
+          alarms={alarms}
+          onClose={() => setHistoryEq(null)}
+        />
+      )}
+
+      {/* Delete PM Plan Confirmation Modal (Admin only) */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-700">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="text-sm font-semibold">ยืนยันการลบแผน PM</h3>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                aria-label="ปิดหน้าต่างยืนยัน"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-700 leading-relaxed">
+              <p>
+                คุณต้องการลบแผนบำรุงรักษา PM รายการนี้ใช่หรือไม่? การลบจะไม่สามารถย้อนกลับได้
+              </p>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                <p className="font-semibold text-slate-900">{deleteTarget.title}</p>
+                <p className="text-slate-600">
+                  พื้นที่: {deleteTarget.roomName || deleteTarget.departmentName || deleteTarget.buildingName || '-'}
+                  {deleteTarget.equipmentName ? ` · ${deleteTarget.equipmentName}` : ''}
+                </p>
+                <p className="text-slate-600 font-mono tabular-nums">
+                  กำหนดการ: {formatThaiDate(deleteTarget.dueDate)} ·{' '}
+                  {PM_FREQUENCY_LABELS[deleteTarget.frequency]}
+                </p>
+                <p className="text-slate-600">
+                  ผู้ดูแล: {deleteTarget.vendorName || 'ทีมช่างโรงพยาบาล'} · ค่าบริการ{' '}
+                  <span className="font-mono tabular-nums">
+                    {formatCurrencyTHB(deleteTarget.serviceCost || 0)}
+                  </span>
+                </p>
+              </div>
+              {deleteError && (
+                <p className="text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-medium">
+                  {deleteError}
+                </p>
+              )}
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleConfirmDelete}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{saving ? 'กำลังลบ...' : 'ยืนยันลบแผน PM'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

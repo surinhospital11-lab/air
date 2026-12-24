@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
+  Edit3,
+  History,
   Plus,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
@@ -32,11 +36,14 @@ import type {
   CmStatus,
   CmTicket,
   ControlledRoom,
+  DailyInspection,
   EngineeringAlarm,
   HospitalBuilding,
   HvacEquipment,
   MaintenanceVendor,
+  PmPlan,
 } from '../types/hvac';
+import { EquipmentHistoryModal } from './EquipmentHistoryModal';
 import { ViewModeSwitcher, useViewMode } from './ViewModeSwitcher';
 
 interface CmTicketsViewProps {
@@ -45,7 +52,11 @@ interface CmTicketsViewProps {
   equipment: HvacEquipment[];
   vendors: MaintenanceVendor[];
   cmTickets: CmTicket[];
+  pmPlans?: PmPlan[];
+  inspections?: DailyInspection[];
+  alarms?: EngineeringAlarm[];
   defaultStaffName: string;
+  isAdmin?: boolean;
   draftFromAlarm: EngineeringAlarm | null;
   onClearDraftAlarm: () => void;
   onCreateCmTicket: (input: CmFormInput) => Promise<string>;
@@ -60,8 +71,15 @@ interface CmTicketsViewProps {
       resolvedByName: string;
       vendorId: string;
       repairCost: number;
+      issueTitle?: string;
+      issueDescription?: string;
+      priority?: CmPriority;
+      reportedByName?: string;
+      departmentName?: string;
+      resolvedDate?: string;
     }
   ) => Promise<void>;
+  onDeleteCmTicket?: (ticketId: string) => Promise<void>;
 }
 
 const PRIORITY_LABELS: Record<CmPriority, string> = {
@@ -85,11 +103,16 @@ export function CmTicketsView({
   equipment,
   vendors,
   cmTickets,
+  pmPlans = [],
+  inspections = [],
+  alarms = [],
   defaultStaffName,
+  isAdmin = false,
   draftFromAlarm,
   onClearDraftAlarm,
   onCreateCmTicket,
   onUpdateCmTicket,
+  onDeleteCmTicket,
 }: CmTicketsViewProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'done'>('all');
   const [serviceGroupFilter, setServiceGroupFilter] = useState<'all' | AcServiceGroup>('all');
@@ -102,8 +125,15 @@ export function CmTicketsView({
   const [vendorFilter, setVendorFilter] = useState<string>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [editingTicket, setEditingTicket] = useState<CmTicket | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CmTicket | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useViewMode('cm_tickets', 'table');
+  const [historyEq, setHistoryEq] = useState<HvacEquipment | null>(null);
+
+  const canDeleteCm = Boolean(isAdmin && onDeleteCmTicket);
 
   const [newForm, setNewForm] = useState<CmFormInput>({
     serviceGroup: 'specialized',
@@ -133,6 +163,12 @@ export function CmTicketsView({
     resolvedByName: '',
     vendorId: '',
     repairCost: 0,
+    issueTitle: '',
+    issueDescription: '',
+    priority: 'high' as CmPriority,
+    reportedByName: '',
+    departmentName: '',
+    resolvedDate: '',
   });
 
   const roomMap = useMemo(() => {
@@ -401,6 +437,7 @@ export function CmTicketsView({
   };
 
   const openEditModal = (ticket: CmTicket) => {
+    setEditError(null);
     setEditingTicket(ticket);
     setUpdateForm({
       status: ticket.status === 'open' ? 'assigned' : ticket.status,
@@ -411,6 +448,12 @@ export function CmTicketsView({
       resolvedByName: ticket.resolvedByName || ticket.assignedTo || defaultStaffName,
       vendorId: ticket.vendorId || '',
       repairCost: ticket.repairCost || 0,
+      issueTitle: ticket.issueTitle || '',
+      issueDescription: ticket.issueDescription || '',
+      priority: ticket.priority || 'high',
+      reportedByName: ticket.reportedByName || defaultStaffName,
+      departmentName: ticket.departmentName || '',
+      resolvedDate: ticket.resolvedDate || '',
     });
   };
 
@@ -418,9 +461,44 @@ export function CmTicketsView({
     e.preventDefault();
     if (!editingTicket) return;
     setSaving(true);
+    setEditError(null);
     try {
-      await onUpdateCmTicket(editingTicket, updateForm);
+      const payload = isAdmin
+        ? updateForm
+        : {
+            status: updateForm.status,
+            assignedTo: updateForm.assignedTo,
+            rootCause: updateForm.rootCause,
+            repairAction: updateForm.repairAction,
+            partsUsed: updateForm.partsUsed,
+            resolvedByName: updateForm.resolvedByName,
+            vendorId: updateForm.vendorId,
+            repairCost: updateForm.repairCost,
+          };
+      await onUpdateCmTicket(editingTicket, payload);
+      setActionNotice(`บันทึกการแก้ไขใบแจ้งซ่อม ${editingTicket.ticketCode} เรียบร้อยแล้ว`);
       setEditingTicket(null);
+      window.setTimeout(() => setActionNotice(null), 4000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ไม่สามารถบันทึกการแก้ไขใบแจ้งซ่อมได้';
+      setEditError(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !onDeleteCmTicket) return;
+    setSaving(true);
+    setDeleteError(null);
+    try {
+      await onDeleteCmTicket(deleteTarget.id);
+      setActionNotice(`ลบใบแจ้งซ่อม ${deleteTarget.ticketCode} เรียบร้อยแล้ว`);
+      setDeleteTarget(null);
+      window.setTimeout(() => setActionNotice(null), 4000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ไม่สามารถลบใบแจ้งซ่อมได้ กรุณาลองใหม่อีกครั้ง';
+      setDeleteError(msg);
     } finally {
       setSaving(false);
     }
@@ -428,6 +506,22 @@ export function CmTicketsView({
 
   return (
     <div className="space-y-6">
+      {actionNotice && (
+        <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3 text-xs text-emerald-800">
+          <span className="font-medium inline-flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {actionNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+            aria-label="ปิดข้อความแจ้งเตือน"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-slate-900">
@@ -641,6 +735,9 @@ export function CmTicketsView({
                 filteredTickets.map((ticket) => {
                   const loc = resolveCmTicketLocation(ticket, roomMap, equipmentMap);
                   const ticketGroup = getCmServiceGroup(ticket, equipmentMap);
+                  const linkedEq =
+                    (ticket.equipmentId ? equipmentMap.get(ticket.equipmentId) : undefined) ||
+                    (ticket.roomId ? equipment.find((e) => e.roomId === ticket.roomId) : undefined);
                   return (
                     <tr key={ticket.id} className="hover:bg-slate-50">
                       <td className="py-3.5 px-4 whitespace-nowrap">
@@ -681,6 +778,16 @@ export function CmTicketsView({
                         <p className="text-xs text-slate-600 mt-1 line-clamp-2">
                           {ticket.issueDescription}
                         </p>
+                        {linkedEq && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryEq(linkedEq)}
+                            className="inline-flex items-center gap-1 mt-1 text-[11px] font-medium text-teal-700 hover:text-teal-900 hover:underline cursor-pointer"
+                          >
+                            <History className="w-3 h-3" />
+                            <span>ดูประวัติเครื่อง</span>
+                          </button>
+                        )}
                       </td>
                     <td className="py-3.5 px-4 text-xs text-slate-600">
                       <p>แจ้งโดย: {ticket.reportedByName}</p>
@@ -730,18 +837,47 @@ export function CmTicketsView({
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      {ticket.status !== 'closed' ? (
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(ticket)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 cursor-pointer"
-                        >
-                          <Wrench className="w-3 h-3" />
-                          <span>อัปเดตงาน</span>
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-400">ปิดงานแล้ว</span>
-                      )}
+                      <div className="inline-flex items-center gap-1.5">
+                        {ticket.status !== 'closed' || isAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(ticket)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                              ticket.status === 'closed'
+                                ? 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
+                                : 'text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100'
+                            }`}
+                          >
+                            {ticket.status === 'closed' ? (
+                              <>
+                                <Edit3 className="w-3 h-3" />
+                                <span>แก้ไข</span>
+                              </>
+                            ) : (
+                              <>
+                                <Wrench className="w-3 h-3" />
+                                <span>{isAdmin ? 'แก้ไข/อัปเดต' : 'อัปเดตงาน'}</span>
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">ปิดงานแล้ว</span>
+                        )}
+                        {canDeleteCm && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget(ticket);
+                            }}
+                            title="ลบใบแจ้งซ่อม CM (Admin)"
+                            aria-label={`ลบใบแจ้งซ่อม ${ticket.ticketCode}`}
+                            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                     </tr>
                   );
@@ -763,6 +899,9 @@ export function CmTicketsView({
                 {filteredTickets.map((ticket) => {
                   const loc = resolveCmTicketLocation(ticket, roomMap, equipmentMap);
                   const ticketGroup = getCmServiceGroup(ticket, equipmentMap);
+                  const linkedEq =
+                    (ticket.equipmentId ? equipmentMap.get(ticket.equipmentId) : undefined) ||
+                    (ticket.roomId ? equipment.find((e) => e.roomId === ticket.roomId) : undefined);
                   return (
                     <div
                       key={ticket.id}
@@ -829,18 +968,57 @@ export function CmTicketsView({
                         >
                           {STATUS_LABELS[ticket.status]}
                         </span>
-                        {ticket.status !== 'closed' ? (
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(ticket)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 cursor-pointer"
-                          >
-                            <Wrench className="w-3 h-3" />
-                            <span>อัปเดตงาน</span>
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">ปิดงานแล้ว</span>
-                        )}
+                        <div className="inline-flex items-center gap-1.5 shrink-0">
+                          {linkedEq && (
+                            <button
+                              type="button"
+                              onClick={() => setHistoryEq(linkedEq)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                            >
+                              <History className="w-3 h-3 text-teal-700" />
+                              <span>ประวัติ</span>
+                            </button>
+                          )}
+                          {ticket.status !== 'closed' || isAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(ticket)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md whitespace-nowrap cursor-pointer ${
+                                ticket.status === 'closed'
+                                  ? 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
+                                  : 'text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100'
+                              }`}
+                            >
+                              {ticket.status === 'closed' ? (
+                                <>
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>แก้ไข</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Wrench className="w-3 h-3" />
+                                  <span>อัปเดตงาน</span>
+                                </>
+                              )}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">ปิดงานแล้ว</span>
+                          )}
+                          {canDeleteCm && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget(ticket);
+                              }}
+                              title="ลบใบแจ้งซ่อม CM (Admin)"
+                              aria-label={`ลบใบแจ้งซ่อม ${ticket.ticketCode}`}
+                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -860,6 +1038,9 @@ export function CmTicketsView({
               filteredTickets.map((ticket) => {
                 const loc = resolveCmTicketLocation(ticket, roomMap, equipmentMap);
                 const ticketGroup = getCmServiceGroup(ticket, equipmentMap);
+                const linkedEq =
+                  (ticket.equipmentId ? equipmentMap.get(ticket.equipmentId) : undefined) ||
+                  (ticket.roomId ? equipment.find((e) => e.roomId === ticket.roomId) : undefined);
                 return (
                   <div key={ticket.id} className="p-4 sm:p-5 space-y-3 hover:bg-slate-50/60">
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
@@ -907,16 +1088,56 @@ export function CmTicketsView({
                           {ticket.equipmentName ? ` · ${ticket.equipmentName}` : ''}
                         </p>
                       </div>
-                      {ticket.status !== 'closed' && (
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(ticket)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 self-start shrink-0 cursor-pointer"
-                        >
-                          <Wrench className="w-3.5 h-3.5" />
-                          <span>อัปเดตงานซ่อม</span>
-                        </button>
-                      )}
+                      <div className="inline-flex items-center gap-2 flex-wrap self-start shrink-0">
+                        {linkedEq && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryEq(linkedEq)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                          >
+                            <History className="w-3.5 h-3.5 text-teal-700" />
+                            <span>ประวัติเครื่อง</span>
+                          </button>
+                        )}
+                        {(ticket.status !== 'closed' || isAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(ticket)}
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
+                              ticket.status === 'closed'
+                                ? 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
+                                : 'text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100'
+                            }`}
+                          >
+                            {ticket.status === 'closed' ? (
+                              <>
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>แก้ไขใบงาน</span>
+                              </>
+                            ) : (
+                              <>
+                                <Wrench className="w-3.5 h-3.5" />
+                                <span>{isAdmin ? 'แก้ไข / อัปเดต' : 'อัปเดตงานซ่อม'}</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                        {canDeleteCm && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget(ticket);
+                            }}
+                            title="ลบใบแจ้งซ่อม CM (Admin)"
+                            aria-label={`ลบใบแจ้งซ่อม ${ticket.ticketCode}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 border border-rose-200 rounded-md hover:bg-rose-50 whitespace-nowrap cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>ลบใบงาน</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50/70 border border-slate-200/80 rounded-lg p-3 text-xs">
@@ -1305,7 +1526,113 @@ export function CmTicketsView({
               </button>
             </div>
             <form onSubmit={handleUpdate} className="flex flex-col min-h-0 flex-1">
-              <div className="p-5 overflow-y-auto flex-1">
+              <div className="p-5 overflow-y-auto flex-1 space-y-4">
+                {editError && (
+                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-medium">
+                    {editError}
+                  </p>
+                )}
+
+                {isAdmin && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pb-4 border-b border-slate-200">
+                    <div className="sm:col-span-2">
+                      <p className="text-xs font-semibold text-teal-800">
+                        ข้อมูลหลักใบแจ้งซ่อม (แก้ไขได้เฉพาะผู้ดูแลระบบ Admin)
+                      </p>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        หัวข้ออาการแจ้งซ่อม *
+                      </label>
+                      <input
+                        required
+                        maxLength={150}
+                        value={updateForm.issueTitle}
+                        onChange={(e) =>
+                          setUpdateForm({ ...updateForm, issueTitle: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        รายละเอียดอาการที่พบ *
+                      </label>
+                      <textarea
+                        required
+                        rows={2}
+                        maxLength={800}
+                        value={updateForm.issueDescription}
+                        onChange={(e) =>
+                          setUpdateForm({ ...updateForm, issueDescription: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        ระดับความเร่งด่วน
+                      </label>
+                      <select
+                        value={updateForm.priority}
+                        onChange={(e) =>
+                          setUpdateForm({
+                            ...updateForm,
+                            priority: e.target.value as CmPriority,
+                          })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      >
+                        {Object.entries(PRIORITY_LABELS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        ชื่อผู้แจ้งซ่อม *
+                      </label>
+                      <input
+                        required
+                        maxLength={100}
+                        value={updateForm.reportedByName}
+                        onChange={(e) =>
+                          setUpdateForm({ ...updateForm, reportedByName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        หอผู้ป่วย / สำนักงาน / หน่วยงาน
+                      </label>
+                      <input
+                        maxLength={120}
+                        value={updateForm.departmentName}
+                        onChange={(e) =>
+                          setUpdateForm({ ...updateForm, departmentName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        วันที่ซ่อมเสร็จ
+                      </label>
+                      <input
+                        type="date"
+                        value={updateForm.resolvedDate}
+                        onChange={(e) =>
+                          setUpdateForm({ ...updateForm, resolvedDate: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">สถานะใบงาน</label>
@@ -1442,6 +1769,98 @@ export function CmTicketsView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {historyEq && (
+        <EquipmentHistoryModal
+          equipment={historyEq}
+          rooms={rooms}
+          pmPlans={pmPlans}
+          cmTickets={cmTickets}
+          inspections={inspections}
+          alarms={alarms}
+          onClose={() => setHistoryEq(null)}
+        />
+      )}
+
+      {/* Delete CM Ticket Confirmation Modal (Admin only) */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-700">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="text-sm font-semibold">ยืนยันการลบใบแจ้งซ่อม CM</h3>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                aria-label="ปิดหน้าต่างยืนยัน"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-700 leading-relaxed">
+              <p>
+                คุณต้องการลบใบแจ้งซ่อม CM รายการนี้ใช่หรือไม่? การลบจะไม่สามารถย้อนกลับได้
+              </p>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                <p className="font-mono font-semibold text-teal-800">{deleteTarget.ticketCode}</p>
+                <p className="font-semibold text-slate-900">{deleteTarget.issueTitle}</p>
+                <p className="text-slate-600">
+                  พื้นที่:{' '}
+                  {deleteTarget.roomName ||
+                    deleteTarget.departmentName ||
+                    deleteTarget.buildingName ||
+                    '-'}
+                  {deleteTarget.equipmentName ? ` · ${deleteTarget.equipmentName}` : ''}
+                </p>
+                <p className="text-slate-600">
+                  สถานะ: {STATUS_LABELS[deleteTarget.status]} ·{' '}
+                  {PRIORITY_LABELS[deleteTarget.priority]}
+                </p>
+                <p className="text-slate-600">
+                  ผู้ดูแล: {deleteTarget.vendorName || 'ทีมช่างโรงพยาบาล'} · ค่าซ่อม{' '}
+                  <span className="font-mono tabular-nums">
+                    {formatCurrencyTHB(deleteTarget.repairCost || 0)}
+                  </span>
+                </p>
+              </div>
+              {deleteError && (
+                <p className="text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-medium">
+                  {deleteError}
+                </p>
+              )}
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleConfirmDelete}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{saving ? 'กำลังลบ...' : 'ยืนยันลบใบแจ้งซ่อม'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

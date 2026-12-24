@@ -84,6 +84,7 @@ export type AlarmStatus = 'active' | 'acknowledged' | 'resolved';
 export type NavSection =
   | 'dashboard'
   | 'general-ac'
+  | 'cleaning-plan-2570'
   | 'daily-check'
   | 'pm'
   | 'cm'
@@ -91,7 +92,8 @@ export type NavSection =
   | 'temp-humidity'
   | 'assets'
   | 'reports'
-  | 'users';
+  | 'users'
+  | 'display';
 
 export type StaffRole = 'engineer' | 'technician' | 'viewer';
 export type UserRole = 'admin' | StaffRole;
@@ -104,6 +106,32 @@ export type AppThemeId =
   | 'indigo-tech'
   | 'warm-amber'
   | 'midnight-dark';
+
+export type ColorMode = 'system' | 'light' | 'dark';
+export type ReduceMotionMode = 'system' | 'on' | 'off';
+export type DiffIndicatorStyle = 'color' | 'symbols';
+export type UiFontFamily = 'ibm-plex' | 'sarabun' | 'noto-thai' | 'prompt';
+
+export interface ModeAppearanceProfile {
+  themeId: AppThemeId;
+  accentColor: string; // '' means theme default, otherwise hex '#RRGGBB'
+  backgroundColor: string; // '' means theme default, otherwise hex '#RRGGBB'
+  foregroundColor: string; // '' means theme default, otherwise hex '#RRGGBB'
+}
+
+export interface DisplaySettings {
+  colorMode: ColorMode;
+  highContrast: boolean;
+  separateLightDark: boolean;
+  lightProfile: ModeAppearanceProfile;
+  darkProfile: ModeAppearanceProfile;
+  fontFamily: UiFontFamily;
+  uiFontSize: number; // default 14 (px)
+  codeFontSize: number; // default 12 (px)
+  reduceMotion: ReduceMotionMode;
+  streamerMode: boolean;
+  diffIndicatorStyle: DiffIndicatorStyle;
+}
 
 export interface StaffProfile {
   uid: string;
@@ -337,6 +365,24 @@ export interface EngineeringAlarm {
   status: AlarmStatus;
   acknowledgedBy: string;
   linkedCmTicketCode: string;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type CleaningPlan2570Status = 'pending' | 'in_progress' | 'completed' | 'issue';
+
+export interface CleaningPlan2570Record {
+  id: string;
+  hospitalId: typeof HOSPITAL_ID;
+  planItemId: string;
+  itemNo: number;
+  status: CleaningPlan2570Status;
+  completedDate: string;
+  checkedBy: string;
+  vendorName: string;
+  actualCost: number;
+  notes: string;
   createdBy: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;

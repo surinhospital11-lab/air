@@ -435,6 +435,31 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCleaningPlan2570(data) {
+      return data.keys().hasAll([
+          'hospitalId', 'planItemId', 'itemNo', 'status',
+          'completedDate', 'checkedBy', 'vendorName', 'actualCost', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hospitalId', 'planItemId', 'itemNo', 'status',
+          'completedDate', 'checkedBy', 'vendorName', 'actualCost', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hospitalId == 'surin-hospital' &&
+        isStr(data.planItemId, 1, 32) && data.planItemId.matches('^[A-Za-z0-9\\-_]+$') &&
+        isNumRange(data.itemNo, 1, 1000) &&
+        data.status in ['pending', 'in_progress', 'completed', 'issue'] &&
+        isStr(data.completedDate, 0, 20) &&
+        isStr(data.checkedBy, 0, 100) &&
+        isStr(data.vendorName, 0, 150) &&
+        isNumRange(data.actualCost, 0, 10000000) &&
+        isStr(data.notes, 0, 600) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Match Rules
     // =========================================================================
@@ -451,7 +476,7 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // 2. Staff Profiles (Owner or Admin only; least-privilege self-registration)
+    // 2. Staff Profiles (Owner or Admin only; self-registration requires admin approval)
     match /staff/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
@@ -463,7 +488,8 @@ service cloud.firestore {
           (isOwner(userId) &&
             incoming().uid == request.auth.uid &&
             incoming().role == 'viewer' &&
-            (!('accountStatus' in incoming()) || incoming().accountStatus == 'active'))
+            'accountStatus' in incoming() &&
+            incoming().accountStatus == 'pending')
         );
       allow update: if isValidId(userId) && isValidStaffProfile(incoming()) &&
         incoming().uid == existing().uid &&
@@ -473,8 +499,9 @@ service cloud.firestore {
           isAdmin() ||
           (isOwner(userId) &&
            incoming().role == existing().role &&
-           (!('accountStatus' in incoming()) ||
-             ('accountStatus' in existing() && incoming().accountStatus == existing().accountStatus)) &&
+           ('accountStatus' in existing()
+             ? ('accountStatus' in incoming() && incoming().accountStatus == existing().accountStatus)
+             : !('accountStatus' in incoming())) &&
            incoming().diff(existing()).affectedKeys().hasOnly([
              'displayName', 'department', 'positionTitle', 'requestedRole', 'updatedAt'
            ]))
@@ -756,6 +783,36 @@ service cloud.firestore {
           ))
         );
       allow delete: if isValidId(alarmId) && isAdmin();
+    }
+
+    // 9. FY 2570 AC Cleaning Plan Checklist
+    match /cleaningPlan2570/{planItemId} {
+      allow get: if isValidId(planItemId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
+      allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
+      allow create: if isValidId(planItemId) &&
+        isValidCleaningPlan2570(incoming()) &&
+        incoming().planItemId == planItemId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTechOrAbove(incoming().hospitalId);
+      allow update: if isValidId(planItemId) &&
+        isValidCleaningPlan2570(incoming()) &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().planItemId == existing().planItemId &&
+        incoming().itemNo == existing().itemNo &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTechOrAbove(existing().hospitalId) && (
+          isAdmin() ||
+          (existing().status != 'completed' &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'status', 'completedDate', 'checkedBy', 'vendorName',
+             'actualCost', 'notes', 'updatedAt'
+           ]))
+        );
+      allow delete: if isValidId(planItemId) && isAdmin();
     }
   }
 }

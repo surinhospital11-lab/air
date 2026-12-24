@@ -1,17 +1,19 @@
 import { useState } from 'react';
-import { Check, Palette, X } from 'lucide-react';
+import { Check, Palette, SlidersHorizontal, X } from 'lucide-react';
 import { APP_THEMES } from '../lib/themes';
 import type { AppThemeId } from '../types/hvac';
 
 interface ThemePickerProps {
   themeId: AppThemeId;
   onChangeTheme: (id: AppThemeId) => void;
+  onOpenDisplaySettings?: () => void;
   variant?: 'sidebar' | 'inline';
 }
 
 export function ThemePicker({
   themeId,
   onChangeTheme,
+  onOpenDisplaySettings,
   variant = 'sidebar',
 }: ThemePickerProps) {
   const [open, setOpen] = useState(false);
@@ -116,6 +118,19 @@ export function ThemePicker({
               );
             })}
           </div>
+          {onOpenDisplaySettings && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenDisplaySettings();
+              }}
+              className="w-full mt-1 pt-2 border-t border-slate-800 flex items-center justify-center gap-1.5 text-xs font-medium text-teal-300 hover:text-teal-200 transition-colors cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>ตั้งค่าการแสดงผลขั้นสูง...</span>
+            </button>
+          )}
         </div>
       )}
     </div>

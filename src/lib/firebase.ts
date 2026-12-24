@@ -181,6 +181,7 @@ export async function ensureStaffProfile(
     (user.providerData.some((p) => p.providerId === 'google.com') ? 'google' : 'password');
 
   const assignedRole: StaffRole = isBootstrappedAdmin ? 'engineer' : 'viewer';
+  const assignedStatus = isBootstrappedAdmin ? ('active' as const) : ('pending' as const);
   const requestedRole: StaffRole = meta?.requestedRole || (isBootstrappedAdmin ? 'engineer' : 'technician');
 
   const profilePayload = {
@@ -192,7 +193,7 @@ export async function ensureStaffProfile(
     username: cleanUsername,
     positionTitle: cleanPosition,
     requestedRole,
-    accountStatus: 'active' as const,
+    accountStatus: assignedStatus,
     authProvider: provider,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -209,7 +210,7 @@ export async function ensureStaffProfile(
       username: cleanUsername,
       positionTitle: cleanPosition,
       requestedRole,
-      accountStatus: 'active',
+      accountStatus: assignedStatus,
       authProvider: provider,
     };
   } catch (error) {

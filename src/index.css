@@ -194,6 +194,87 @@ html.dark textarea::placeholder {
   color: #64748b;
 }
 
+/* Custom code / numeric font size scaling */
+.font-mono {
+  font-size: var(--code-font-size, 0.85em);
+}
+
+/* Custom background color adaptation */
+html[data-custom-bg="true"],
+html[data-custom-bg="true"] body,
+html[data-custom-bg="true"] .bg-slate-50 {
+  background-color: var(--custom-canvas-bg);
+}
+html[data-custom-bg="true"] .bg-white {
+  background-color: var(--custom-surface-bg);
+}
+
+/* Custom foreground (primary text) adaptation */
+html[data-custom-fg="true"],
+html[data-custom-fg="true"] body,
+html[data-custom-fg="true"] .text-slate-900,
+html[data-custom-fg="true"] .text-slate-800 {
+  color: var(--custom-fg);
+}
+html[data-custom-fg="true"] .text-slate-700,
+html[data-custom-fg="true"] .text-slate-600 {
+  color: var(--custom-fg-muted);
+}
+
+/* High contrast mode */
+html.high-contrast {
+  --theme-border: #64748b;
+}
+html.high-contrast:not(.dark) .text-slate-400,
+html.high-contrast:not(.dark) .text-slate-500 {
+  color: #334155;
+}
+html.high-contrast:not(.dark) .text-slate-600 {
+  color: #1e293b;
+}
+html.high-contrast:not(.dark) .border-slate-100,
+html.high-contrast:not(.dark) .border-slate-200 {
+  border-color: #94a3b8;
+}
+html.high-contrast:not(.dark) .border-slate-300 {
+  border-color: #475569;
+}
+html.high-contrast:not(.dark) .divide-slate-100 > :not(:last-child),
+html.high-contrast:not(.dark) .divide-slate-200 > :not(:last-child) {
+  border-color: #94a3b8;
+}
+html.high-contrast.dark .text-slate-400,
+html.high-contrast.dark .text-slate-500 {
+  color: #cbd5e1;
+}
+html.high-contrast.dark .text-slate-600 {
+  color: #e2e8f0;
+}
+html.high-contrast.dark .border-slate-100,
+html.high-contrast.dark .border-slate-200 {
+  border-color: #64748b;
+}
+html.high-contrast.dark .border-slate-300 {
+  border-color: #94a3b8;
+}
+html.high-contrast button:focus-visible,
+html.high-contrast input:focus-visible,
+html.high-contrast select:focus-visible,
+html.high-contrast textarea:focus-visible {
+  outline: 2px solid var(--color-teal-600, #0f766e);
+  outline-offset: 2px;
+}
+
+/* Reduced motion mode */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
 @media print {
   body {
     background-color: #ffffff !important;

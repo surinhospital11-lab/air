@@ -12,6 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useDisplaySettings } from '../lib/DisplaySettingsContext';
 import {
   ACCOUNT_STATUS_LABELS,
   ROLE_CAPABILITY_MATRIX,
@@ -72,6 +73,7 @@ export function UserManagementView({
   onUpdateStaffAccess,
   onDeleteStaffProfile,
 }: UserManagementViewProps) {
+  const { maskEmail } = useDisplaySettings();
   const [viewMode, setViewMode] = useViewMode('users', 'table');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
@@ -116,17 +118,27 @@ export function UserManagementView({
     return profile.role;
   };
 
+  const isPendingApproval = (profile: StaffProfile): boolean => {
+    const eff = getEffectiveRole(profile);
+    if (eff === 'admin') return false;
+    return (profile.accountStatus || 'active') === 'pending';
+  };
+
   const hasPendingUpgrade = (profile: StaffProfile): boolean => {
     const eff = getEffectiveRole(profile);
     if (eff === 'admin') return false;
     return Boolean(profile.requestedRole && profile.requestedRole !== profile.role);
   };
 
+  const needsAdminAction = (profile: StaffProfile): boolean =>
+    isPendingApproval(profile) || hasPendingUpgrade(profile);
+
   const stats = useMemo(() => {
     let adminCount = 0;
     let engineerCount = 0;
     let technicianCount = 0;
     let viewerCount = 0;
+    let pendingApprovalCount = 0;
     let pendingUpgradeCount = 0;
     let suspendedCount = 0;
 
@@ -137,7 +149,8 @@ export function UserManagementView({
       else if (eff === 'technician') technicianCount += 1;
       else viewerCount += 1;
 
-      if (hasPendingUpgrade(s)) pendingUpgradeCount += 1;
+      if (isPendingApproval(s)) pendingApprovalCount += 1;
+      else if (hasPendingUpgrade(s)) pendingUpgradeCount += 1;
       if ((s.accountStatus || 'active') === 'suspended') suspendedCount += 1;
     }
 
@@ -147,7 +160,9 @@ export function UserManagementView({
       engineerCount,
       technicianCount,
       viewerCount,
+      pendingApprovalCount,
       pendingUpgradeCount,
+      pendingTotalCount: pendingApprovalCount + pendingUpgradeCount,
       suspendedCount,
     };
   }, [staffList, adminUidSet, currentUserId, permissions.isAdmin]);
@@ -160,7 +175,7 @@ export function UserManagementView({
         const status = s.accountStatus || 'active';
         if (roleFilter !== 'all' && eff !== roleFilter) return false;
         if (statusFilter === 'pending_upgrade') {
-          if (!hasPendingUpgrade(s)) return false;
+          if (!needsAdminAction(s)) return false;
         } else if (statusFilter !== 'all' && status !== statusFilter) {
           return false;
         }
@@ -175,6 +190,10 @@ export function UserManagementView({
         return true;
       })
       .sort((a, b) => {
+        const pDiff = Number(isPendingApproval(b)) - Number(isPendingApproval(a));
+        if (pDiff !== 0) return pDiff;
+        const uDiff = Number(hasPendingUpgrade(b)) - Number(hasPendingUpgrade(a));
+        if (uDiff !== 0) return uDiff;
         const rDiff = ROLE_ORDER[getEffectiveRole(a)] - ROLE_ORDER[getEffectiveRole(b)];
         if (rDiff !== 0) return rDiff;
         return a.displayName.localeCompare(b.displayName, 'th');
@@ -228,16 +247,16 @@ export function UserManagementView({
   };
 
   const handleQuickApprove = async (s: StaffProfile) => {
-    if (!s.requestedRole) return;
+    const nextRole: StaffRole = s.requestedRole || s.role || 'viewer';
     setSaving(true);
     setFeedback(null);
     try {
       await onUpdateStaffAccess(s.uid, {
-        role: s.requestedRole,
+        role: nextRole,
         accountStatus: 'active',
       });
       setFeedback(
-        `อนุมัติสิทธิ์ของ ${s.displayName} เป็น ${STAFF_ROLE_LABELS[s.requestedRole]} แล้ว`
+        `อนุมัติบัญชี ${s.displayName} ให้เข้าใช้งานในสิทธิ์ ${STAFF_ROLE_LABELS[nextRole]} แล้ว`
       );
     } finally {
       setSaving(false);
@@ -302,7 +321,7 @@ export function UserManagementView({
           <div className="lg:w-1/3 space-y-2">
             <h3 className="text-sm font-semibold text-slate-900">ข้อมูลบัญชีของฉัน</h3>
             <p className="text-xs text-slate-500 leading-relaxed">
-              อีเมล: <span className="font-mono text-slate-700">{currentUserEmail || '-'}</span>
+              อีเมล: <span className="font-mono text-slate-700">{currentUserEmail ? maskEmail(currentUserEmail) : '-'}</span>
             </p>
             <p className="text-xs text-slate-500">
               วิธีเข้าสู่ระบบ:{' '}
@@ -312,7 +331,15 @@ export function UserManagementView({
             </p>
             <p className="text-xs text-slate-500">
               สถานะบัญชี:{' '}
-              <span className="text-emerald-700 font-medium">
+              <span
+                className={`font-medium ${
+                  (staffProfile?.accountStatus || 'active') === 'active'
+                    ? 'text-emerald-700'
+                    : (staffProfile?.accountStatus || 'active') === 'suspended'
+                      ? 'text-rose-700'
+                      : 'text-amber-700'
+                }`}
+              >
                 {ACCOUNT_STATUS_LABELS[staffProfile?.accountStatus || 'active']}
               </span>
             </p>
@@ -472,10 +499,15 @@ export function UserManagementView({
               </p>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-xs text-slate-500">รอพิจารณาปรับสิทธิ์</p>
+              <p className="text-xs text-slate-500">รออนุมัติใช้งาน / ปรับสิทธิ์</p>
               <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-amber-600">
-                {stats.pendingUpgradeCount}
+                {stats.pendingTotalCount}
               </p>
+              {stats.pendingApprovalCount > 0 && (
+                <p className="mt-0.5 text-[11px] text-amber-700 font-mono tabular-nums">
+                  สมัครใหม่รออนุมัติ {stats.pendingApprovalCount}
+                </p>
+              )}
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-4">
               <p className="text-xs text-slate-500">ถูกระงับใช้งาน</p>
@@ -517,7 +549,8 @@ export function UserManagementView({
                 className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
               >
                 <option value="all">ทุกสถานะบัญชี</option>
-                <option value="pending_upgrade">รอพิจารณาปรับสิทธิ์</option>
+                <option value="pending">รอการอนุมัติเข้าใช้งาน</option>
+                <option value="pending_upgrade">รออนุมัติ / ขอปรับสิทธิ์ทั้งหมด</option>
                 <option value="active">ใช้งานปกติ</option>
                 <option value="suspended">ระงับการใช้งาน</option>
               </select>
@@ -548,10 +581,11 @@ export function UserManagementView({
                     {filteredStaff.map((s) => {
                       const eff = getEffectiveRole(s);
                       const status = s.accountStatus || 'active';
-                      const pending = hasPendingUpgrade(s);
+                      const pending = needsAdminAction(s);
+                      const isNewPending = isPendingApproval(s);
                       const isSelf = s.uid === currentUserId;
                       return (
-                        <tr key={s.uid} className="hover:bg-slate-50/60">
+                        <tr key={s.uid} className={isNewPending ? 'bg-amber-50/50 hover:bg-amber-50' : 'hover:bg-slate-50/60'}>
                           <td className="px-4 py-3">
                             <p className="font-semibold text-slate-900">
                               {s.displayName}
@@ -562,7 +596,7 @@ export function UserManagementView({
                               )}
                             </p>
                             <p className="text-[11px] font-mono text-slate-500">
-                              {s.username || s.uid}
+                              {s.username ? maskEmail(s.username) : s.uid}
                             </p>
                           </td>
                           <td className="px-4 py-3 text-slate-700">
@@ -575,7 +609,8 @@ export function UserManagementView({
                             <p className="font-medium text-slate-900">{USER_ROLE_LABELS[eff]}</p>
                             {pending && s.requestedRole && (
                               <p className="text-[11px] text-amber-700 mt-0.5">
-                                ขอปรับเป็น: {STAFF_ROLE_LABELS[s.requestedRole]}
+                                {isNewPending ? 'สิทธิ์ที่ขอใช้งาน: ' : 'ขอปรับเป็น: '}
+                                {STAFF_ROLE_LABELS[s.requestedRole]}
                               </p>
                             )}
                           </td>
@@ -594,7 +629,7 @@ export function UserManagementView({
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1.5">
-                              {pending && s.requestedRole && (
+                              {pending && (
                                 <button
                                   type="button"
                                   disabled={saving}
@@ -602,7 +637,7 @@ export function UserManagementView({
                                   className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 cursor-pointer whitespace-nowrap"
                                 >
                                   <UserCheck className="w-3 h-3" />
-                                  <span>อนุมัติ</span>
+                                  <span>{isNewPending ? 'อนุมัติเข้าใช้' : 'อนุมัติ'}</span>
                                 </button>
                               )}
                               <button
@@ -637,12 +672,15 @@ export function UserManagementView({
               {filteredStaff.map((s) => {
                 const eff = getEffectiveRole(s);
                 const status = s.accountStatus || 'active';
-                const pending = hasPendingUpgrade(s);
+                const pending = needsAdminAction(s);
+                const isNewPending = isPendingApproval(s);
                 const isSelf = s.uid === currentUserId;
                 return (
                   <div
                     key={s.uid}
-                    className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3"
+                    className={`border rounded-xl p-4 flex flex-col justify-between gap-3 ${
+                      isNewPending ? 'bg-amber-50/40 border-amber-200' : 'bg-white border-slate-200'
+                    }`}
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-start justify-between gap-2">
@@ -651,7 +689,7 @@ export function UserManagementView({
                             {s.displayName} {isSelf ? '(คุณ)' : ''}
                           </h4>
                           <p className="text-[11px] font-mono text-slate-500 truncate">
-                            {s.username || s.uid}
+                            {s.username ? maskEmail(s.username) : s.uid}
                           </p>
                         </div>
                         <span
@@ -675,14 +713,15 @@ export function UserManagementView({
                       </p>
                       {pending && s.requestedRole && (
                         <p className="text-[11px] text-amber-700">
-                          คำขอปรับสิทธิ์: {STAFF_ROLE_LABELS[s.requestedRole]}
+                          {isNewPending ? 'สิทธิ์ที่ขอใช้งาน: ' : 'คำขอปรับสิทธิ์: '}
+                          {STAFF_ROLE_LABELS[s.requestedRole]}
                         </p>
                       )}
                     </div>
 
                     <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        {pending && s.requestedRole && (
+                        {pending && (
                           <button
                             type="button"
                             disabled={saving}
@@ -690,7 +729,7 @@ export function UserManagementView({
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 cursor-pointer"
                           >
                             <Check className="w-3 h-3" />
-                            <span>อนุมัติ</span>
+                            <span>{isNewPending ? 'อนุมัติเข้าใช้' : 'อนุมัติ'}</span>
                           </button>
                         )}
                         <button
@@ -722,12 +761,15 @@ export function UserManagementView({
               {filteredStaff.map((s) => {
                 const eff = getEffectiveRole(s);
                 const status = s.accountStatus || 'active';
-                const pending = hasPendingUpgrade(s);
+                const pending = needsAdminAction(s);
+                const isNewPending = isPendingApproval(s);
                 const isSelf = s.uid === currentUserId;
                 return (
                   <div
                     key={s.uid}
-                    className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                    className={`border rounded-xl p-5 space-y-3 ${
+                      isNewPending ? 'bg-amber-50/40 border-amber-200' : 'bg-white border-slate-200'
+                    }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
@@ -735,7 +777,7 @@ export function UserManagementView({
                           {s.displayName} {isSelf ? '(บัญชีปัจจุบัน)' : ''}
                         </h4>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          <span className="font-mono">{s.username || '-'}</span>
+                          <span className="font-mono">{s.username ? maskEmail(s.username) : '-'}</span>
                           <span className="mx-1.5">·</span>
                           <span>UID: {s.uid}</span>
                           <span className="mx-1.5">·</span>
@@ -746,7 +788,7 @@ export function UserManagementView({
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        {pending && s.requestedRole && (
+                        {pending && (
                           <button
                             type="button"
                             disabled={saving}
@@ -754,7 +796,9 @@ export function UserManagementView({
                             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 cursor-pointer"
                           >
                             <UserCheck className="w-3.5 h-3.5" />
-                            <span>อนุมัติเป็น {STAFF_ROLE_LABELS[s.requestedRole]}</span>
+                            <span>
+                              อนุมัติเป็น {STAFF_ROLE_LABELS[s.requestedRole || s.role || 'viewer']}
+                            </span>
                           </button>
                         )}
                         <button
@@ -817,7 +861,7 @@ export function UserManagementView({
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">กำหนดสิทธิ์ผู้ใช้งาน</h3>
                 <p className="text-xs text-slate-500 font-mono mt-0.5">
-                  {editingStaff.username || editingStaff.uid}
+                  {editingStaff.username ? maskEmail(editingStaff.username) : editingStaff.uid}
                 </p>
               </div>
               <button
@@ -884,7 +928,8 @@ export function UserManagementView({
                     onChange={(e) => setEditStatus(e.target.value as AccountStatus)}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   >
-                    <option value="active">ใช้งานปกติ</option>
+                    <option value="active">ใช้งานปกติ (อนุมัติแล้ว)</option>
+                    <option value="pending">รอการอนุมัติ (ยังไม่เห็นข้อมูล)</option>
                     <option value="suspended">ระงับการใช้งานชั่วคราว</option>
                   </select>
                 </div>
@@ -923,7 +968,7 @@ export function UserManagementView({
               <p>
                 ต้องการลบโปรไฟล์สิทธิ์ของ{' '}
                 <strong className="text-slate-900">{deleteTarget.displayName}</strong>{' '}
-                ({deleteTarget.username || deleteTarget.uid}) ออกจากระบบใช่หรือไม่?
+                ({deleteTarget.username ? maskEmail(deleteTarget.username) : deleteTarget.uid}) ออกจากระบบใช่หรือไม่?
               </p>
               <p className="text-slate-500">
                 ผู้ใช้รายนี้จะสูญเสียสิทธิ์การเข้าถึงข้อมูลทันที (หากต้องการระงับชั่วคราว สามารถเลือกสถานะ &quot;ระงับการใช้งาน&quot; แทนการลบได้)

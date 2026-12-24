@@ -3,10 +3,10 @@
 ## 1. Data Invariants
 1. **Default Deny**: All unspecified paths under `/databases/{database}/documents` are denied.
 2. **Verified Staff Gate**: Only authenticated users with `request.auth.token.email_verified == true` who are either the bootstrapped admin (`surin.hospital11@gmail.com`), listed in `/admins/{uid}`, or registered in `/staff/{uid}` with `hospitalId == 'surin-hospital'` can access operational collections.
-3. **No Self-Assigned Admin**: Creating `/staff/{uid}` strictly enforces `role == 'engineer'` (or `'technician'`), never `'admin'`, and `/admins/{uid}` is writable only by an existing admin.
+3. **No Self-Assigned Admin & Mandatory Approval**: Creating `/staff/{uid}` by non-admin users strictly enforces `role == 'viewer'` and `accountStatus == 'pending'` (blocking all reads/writes on operational collections via `isActiveStaff()` until approved by an admin), never `'admin'`, and `/admins/{uid}` is writable only by an existing admin. Owners cannot modify or delete `accountStatus` during profile updates.
 4. **Relational Integrity**: Every `inspections`, `pmPlans`, and `alarms` creation MUST verify `exists(/databases/$(database)/documents/rooms/$(incoming().roomId))`. Every `equipment` and `cmTickets` creation MUST verify either an existing `roomId` or a non-empty `buildingName` (with verified `buildingId` when referencing a registered building).
 5. **Immutable Audit Trail**: `inspections` are append-only by staff (cannot be tampered with/updated or deleted except by admin). `createdBy` and `createdAt` are immutable across all collections.
-6. **Terminal State Locking**: Once a `cmTicket` reaches `status == 'closed'`, a `pmPlan` reaches `status == 'completed'` or `'cancelled'`, or an `alarm` reaches `status == 'resolved'`, non-admin users cannot alter the record.
+6. **Terminal State Locking**: Once a `cmTicket` reaches `status == 'closed'`, a `pmPlan` reaches `status == 'completed'` or `'cancelled'`, an `alarm` reaches `status == 'resolved'`, or a `cleaningPlan2570` item reaches `status == 'completed'`, non-admin users cannot alter the record.
 7. **Temporal Integrity**: `createdAt == request.time` on create and `updatedAt == request.time` on update across all timestamped collections.
 8. **Scoped List Queries**: Every `allow list` rule explicitly evaluates `resource.data.hospitalId == 'surin-hospital'` (or `userId == request.auth.uid` for `/staff`), preventing blanket unauthenticated or cross-tenant scraping.
 

@@ -5,6 +5,7 @@ import {
   Building2,
   CheckCircle2,
   Database,
+  History,
   Pencil,
   Plus,
   RotateCcw,
@@ -20,6 +21,7 @@ import type {
   RoomFormInput,
   VendorFormInput,
 } from '../hooks/useHvacData';
+import { useDisplaySettings } from '../lib/DisplaySettingsContext';
 import {
   buildLocationFilterOptions,
   equipmentMatchesLocation,
@@ -51,6 +53,8 @@ import type {
   AcServiceGroup,
   CmTicket,
   ControlledRoom,
+  DailyInspection,
+  EngineeringAlarm,
   EquipmentCategory,
   EquipmentStatus,
   GeneralAreaType,
@@ -64,6 +68,7 @@ import type {
   RoomType,
   VendorStatus,
 } from '../types/hvac';
+import { EquipmentHistoryModal } from './EquipmentHistoryModal';
 import { ViewModeSwitcher, useViewMode } from './ViewModeSwitcher';
 
 interface AssetRegistryViewProps {
@@ -73,6 +78,8 @@ interface AssetRegistryViewProps {
   equipment: HvacEquipment[];
   pmPlans: PmPlan[];
   cmTickets: CmTicket[];
+  inspections?: DailyInspection[];
+  alarms?: EngineeringAlarm[];
   isAdmin: boolean;
   seeding: boolean;
   onSeedBuildings: () => Promise<void>;
@@ -145,6 +152,8 @@ export function AssetRegistryView({
   equipment,
   pmPlans,
   cmTickets,
+  inspections = [],
+  alarms = [],
   isAdmin,
   seeding,
   onSeedBuildings,
@@ -165,8 +174,10 @@ export function AssetRegistryView({
   const [activeTab, setActiveTab] = useState<'buildings' | 'rooms' | 'equipment' | 'vendors'>(
     'buildings'
   );
+  const { maskPhone } = useDisplaySettings();
   const [roomViewMode, setRoomViewMode] = useViewMode('registry_rooms', 'table');
   const [eqViewMode, setEqViewMode] = useViewMode('registry_equipment', 'table');
+  const [historyEq, setHistoryEq] = useState<HvacEquipment | null>(null);
 
   // Building modal state
   const [bldModalOpen, setBldModalOpen] = useState(false);
@@ -1759,7 +1770,14 @@ export function AssetRegistryView({
                       <tr key={eq.id} className="hover:bg-slate-50">
                         <td className="py-3.5 px-4">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono">
-                            <span className="font-semibold text-teal-800">{eq.assetCode}</span>
+                            <button
+                              type="button"
+                              onClick={() => setHistoryEq(eq)}
+                              title="คลิกดูประวัติย้อนหลังของเครื่องนี้"
+                              className="font-semibold text-teal-800 hover:underline cursor-pointer"
+                            >
+                              {eq.assetCode}
+                            </button>
                             <span
                               className={`font-sans text-[11px] font-medium ${
                                 eqGroup === 'general' ? 'text-blue-700' : 'text-teal-700'
@@ -1827,8 +1845,17 @@ export function AssetRegistryView({
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
+                              onClick={() => setHistoryEq(eq)}
+                              title={`ดูประวัติย้อนหลังของเครื่อง ${eq.assetCode}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 whitespace-nowrap cursor-pointer"
+                            >
+                              <History className="w-3 h-3" />
+                              <span>ประวัติ</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openEditEquipment(eq)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                             >
                               <Pencil className="w-3 h-3" />
                               <span>แก้ไข</span>
@@ -1838,7 +1865,7 @@ export function AssetRegistryView({
                                 type="button"
                                 onClick={() => openDeleteDialog({ type: 'equipment', item: eq })}
                                 aria-label={`ลบเครื่องปรับอากาศ ${eq.assetCode}`}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 whitespace-nowrap cursor-pointer"
                               >
                                 <Trash2 className="w-3 h-3" />
                                 <span>ลบ</span>
@@ -1873,9 +1900,13 @@ export function AssetRegistryView({
                       >
                         <div>
                           <div className="flex items-start justify-between gap-2 text-xs">
-                            <span className="font-mono font-bold text-teal-800">
+                            <button
+                              type="button"
+                              onClick={() => setHistoryEq(eq)}
+                              className="font-mono font-bold text-teal-800 hover:underline cursor-pointer text-left"
+                            >
                               {eq.assetCode}
-                            </span>
+                            </button>
                             <span
                               className={`font-medium shrink-0 ${
                                 eq.status === 'operational'
@@ -1928,8 +1959,16 @@ export function AssetRegistryView({
                           <div className="inline-flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
+                              onClick={() => setHistoryEq(eq)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 whitespace-nowrap cursor-pointer"
+                            >
+                              <History className="w-3 h-3" />
+                              <span>ประวัติ</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openEditEquipment(eq)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                             >
                               <Pencil className="w-3 h-3" />
                               <span>แก้ไข</span>
@@ -1968,9 +2007,13 @@ export function AssetRegistryView({
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-teal-800">
+                            <button
+                              type="button"
+                              onClick={() => setHistoryEq(eq)}
+                              className="font-mono text-xs font-bold text-teal-800 hover:underline cursor-pointer"
+                            >
                               {eq.assetCode}
-                            </span>
+                            </button>
                             <span
                               className={`text-xs font-medium ${
                                 eqGroup === 'general' ? 'text-blue-700' : 'text-teal-700'
@@ -1999,11 +2042,19 @@ export function AssetRegistryView({
                             {eq.location ? ` · ${eq.location}` : ''}
                           </p>
                         </div>
-                        <div className="inline-flex items-center gap-1.5 shrink-0">
+                        <div className="inline-flex items-center gap-1.5 flex-wrap shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setHistoryEq(eq)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 whitespace-nowrap cursor-pointer"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                            <span>ดูประวัติย้อนหลัง</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditEquipment(eq)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                           >
                             <Pencil className="w-3 h-3" />
                             <span>แก้ไข</span>
@@ -2012,7 +2063,7 @@ export function AssetRegistryView({
                             <button
                               type="button"
                               onClick={() => openDeleteDialog({ type: 'equipment', item: eq })}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 whitespace-nowrap cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                               <span>ลบ</span>
@@ -2202,7 +2253,9 @@ export function AssetRegistryView({
                             </td>
                             <td className="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap">
                               <p className="text-slate-900">{vnd.contactPerson || '-'}</p>
-                              <p className="font-mono text-slate-500 mt-0.5">{vnd.phone || '-'}</p>
+                              <p className="font-mono text-slate-500 mt-0.5">
+                                {vnd.phone ? maskPhone(vnd.phone) : '-'}
+                              </p>
                             </td>
                             <td className="py-3.5 px-4 text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap">
                               {vnd.contractStart ? formatThaiDate(vnd.contractStart) : '-'} –{' '}
@@ -3718,6 +3771,18 @@ export function AssetRegistryView({
             </div>
           </div>
         </div>
+      )}
+
+      {historyEq && (
+        <EquipmentHistoryModal
+          equipment={historyEq}
+          rooms={rooms}
+          pmPlans={pmPlans}
+          cmTickets={cmTickets}
+          inspections={inspections}
+          alarms={alarms}
+          onClose={() => setHistoryEq(null)}
+        />
       )}
     </div>
   );

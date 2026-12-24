@@ -7,6 +7,7 @@ import {
   Edit3,
   Fan,
   Filter,
+  History,
   Plus,
   RotateCcw,
   Search,
@@ -47,6 +48,8 @@ import type {
   CmPriority,
   CmTicket,
   ControlledRoom,
+  DailyInspection,
+  EngineeringAlarm,
   EquipmentCategory,
   EquipmentStatus,
   GeneralAreaType,
@@ -56,6 +59,7 @@ import type {
   PmFrequency,
   PmPlan,
 } from '../types/hvac';
+import { EquipmentHistoryModal } from './EquipmentHistoryModal';
 import { ViewModeSwitcher, useViewMode } from './ViewModeSwitcher';
 
 interface GeneralAcViewProps {
@@ -65,6 +69,8 @@ interface GeneralAcViewProps {
   equipment: HvacEquipment[];
   pmPlans: PmPlan[];
   cmTickets: CmTicket[];
+  inspections?: DailyInspection[];
+  alarms?: EngineeringAlarm[];
   defaultStaffName: string;
   isAdmin: boolean;
   seeding: boolean;
@@ -108,6 +114,8 @@ export function GeneralAcView({
   equipment,
   pmPlans,
   cmTickets,
+  inspections = [],
+  alarms = [],
   defaultStaffName,
   isAdmin,
   seeding,
@@ -127,6 +135,7 @@ export function GeneralAcView({
   const [vendorFilter, setVendorFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | EquipmentStatus>('all');
   const [viewMode, setViewMode] = useViewMode('general_ac', 'table');
+  const [historyEq, setHistoryEq] = useState<HvacEquipment | null>(null);
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -979,7 +988,14 @@ export function GeneralAcView({
                   return (
                     <tr key={eq.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3 px-3 align-top">
-                        <div className="font-mono font-bold text-slate-900">{eq.assetCode}</div>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryEq(eq)}
+                          title="คลิกดูประวัติการบำรุงรักษาและซ่อมย้อนหลังของเครื่องนี้"
+                          className="font-mono font-bold text-teal-800 hover:text-teal-900 hover:underline text-left cursor-pointer"
+                        >
+                          {eq.assetCode}
+                        </button>
                         {eq.durableGoodsNo && (
                           <div className="text-[11px] text-teal-700 font-mono mt-0.5">
                             ครุภัณฑ์: {eq.durableGoodsNo}
@@ -1064,9 +1080,18 @@ export function GeneralAcView({
                         <div className="inline-flex items-center justify-end gap-1 flex-wrap">
                           <button
                             type="button"
+                            onClick={() => setHistoryEq(eq)}
+                            title="ดูประวัติย้อนหลังของเครื่องนี้"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <History className="w-3 h-3 text-teal-700" />
+                            <span>ประวัติ</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openQuickPmModal(eq)}
                             title="สร้างแผนล้างแอร์ (PM)"
-                            className="px-2 py-1 text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md whitespace-nowrap"
+                            className="px-2 py-1 text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             + PM ล้างแอร์
                           </button>
@@ -1074,7 +1099,7 @@ export function GeneralAcView({
                             type="button"
                             onClick={() => openQuickCmModal(eq)}
                             title="เปิดใบแจ้งซ่อม (CM)"
-                            className="px-2 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md whitespace-nowrap"
+                            className="px-2 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             แจ้งซ่อม
                           </button>
@@ -1082,7 +1107,7 @@ export function GeneralAcView({
                             type="button"
                             onClick={() => openEditModal(eq)}
                             title="แก้ไขข้อมูล"
-                            className="p-1.5 text-slate-600 hover:text-teal-700 hover:bg-slate-100 rounded-md"
+                            className="p-1.5 text-slate-600 hover:text-teal-700 hover:bg-slate-100 rounded-md cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -1122,7 +1147,13 @@ export function GeneralAcView({
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="font-mono text-xs font-bold text-slate-900">{eq.assetCode}</p>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryEq(eq)}
+                          className="font-mono text-xs font-bold text-teal-800 hover:underline text-left cursor-pointer"
+                        >
+                          {eq.assetCode}
+                        </button>
                         <p className="text-sm font-semibold text-slate-900 mt-0.5 line-clamp-1">
                           {eq.name}
                         </p>
@@ -1162,18 +1193,27 @@ export function GeneralAcView({
                       {pendingPm > 0 ? `PM ค้าง ${pendingPm}` : 'PM ปกติ'}
                       {openCm > 0 ? ` · CM ค้าง ${openCm}` : ''}
                     </span>
-                    <div className="inline-flex items-center gap-1">
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setHistoryEq(eq)}
+                        title="ดูประวัติย้อนหลัง"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md whitespace-nowrap cursor-pointer"
+                      >
+                        <History className="w-3 h-3 text-teal-700" />
+                        <span>ประวัติ</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => openQuickPmModal(eq)}
-                        className="px-2 py-1 text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md cursor-pointer"
+                        className="px-2 py-1 text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md whitespace-nowrap cursor-pointer"
                       >
                         + PM
                       </button>
                       <button
                         type="button"
                         onClick={() => openQuickCmModal(eq)}
-                        className="px-2 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md cursor-pointer"
+                        className="px-2 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md whitespace-nowrap cursor-pointer"
                       >
                         แจ้งซ่อม
                       </button>
@@ -1216,9 +1256,13 @@ export function GeneralAcView({
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-teal-800">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryEq(eq)}
+                          className="font-mono text-xs font-bold text-teal-800 hover:underline cursor-pointer"
+                        >
                           {eq.assetCode}
-                        </span>
+                        </button>
                         <span className="text-sm font-semibold text-slate-900">{eq.name}</span>
                         <span
                           className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${STATUS_BADGE[eq.status]}`}
@@ -1234,22 +1278,30 @@ export function GeneralAcView({
                     <div className="inline-flex items-center gap-1.5 flex-wrap shrink-0">
                       <button
                         type="button"
+                        onClick={() => setHistoryEq(eq)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                      >
+                        <History className="w-3.5 h-3.5 text-teal-700" />
+                        <span>ดูประวัติย้อนหลัง</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openQuickPmModal(eq)}
-                        className="px-2.5 py-1.5 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md whitespace-nowrap cursor-pointer"
                       >
                         + PM ล้างแอร์
                       </button>
                       <button
                         type="button"
                         onClick={() => openQuickCmModal(eq)}
-                        className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md whitespace-nowrap cursor-pointer"
                       >
                         แจ้งซ่อม
                       </button>
                       <button
                         type="button"
                         onClick={() => openEditModal(eq)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>แก้ไข</span>
@@ -2067,6 +2119,26 @@ export function GeneralAcView({
             </div>
           </div>
         </div>
+      )}
+
+      {historyEq && (
+        <EquipmentHistoryModal
+          equipment={historyEq}
+          rooms={rooms}
+          pmPlans={pmPlans}
+          cmTickets={cmTickets}
+          inspections={inspections}
+          alarms={alarms}
+          onClose={() => setHistoryEq(null)}
+          onQuickPm={(eq) => {
+            setHistoryEq(null);
+            openQuickPmModal(eq);
+          }}
+          onQuickCm={(eq) => {
+            setHistoryEq(null);
+            openQuickCmModal(eq);
+          }}
+        />
       )}
     </div>
   );

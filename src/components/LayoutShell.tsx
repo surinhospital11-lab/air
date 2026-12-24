@@ -15,6 +15,8 @@ import {
   Wind,
   ShieldCheck,
   Eye,
+  ListChecks,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { AppThemeId, NavSection, UserPermissions } from '../types/hvac';
 import { ThemePicker } from './ThemePicker';
@@ -26,6 +28,7 @@ interface LayoutShellProps {
   openCmCount: number;
   pendingPmCount: number;
   generalAcCount: number;
+  pendingCleaningPlan2570Count: number;
   pendingRoleCount: number;
   userDisplayName: string;
   userRoleLabel: string;
@@ -69,6 +72,7 @@ const NAV_GROUPS: { title: string; items: NavItemConfig[] }[] = [
   {
     title: 'บริหารงานซ่อมและทะเบียนร่วม',
     items: [
+      { id: 'cleaning-plan-2570', label: 'แผนล้างแอร์ปี 2570', shortLabel: 'แผนล้างปี 70', icon: ListChecks },
       { id: 'pm', label: 'แผนบำรุงรักษา PM', shortLabel: 'แผน PM', icon: CalendarClock },
       { id: 'cm', label: 'แจ้งซ่อมและติดตามงาน CM', shortLabel: 'แจ้งซ่อม CM', icon: Wrench },
       { id: 'assets', label: 'ทะเบียนอาคาร/ห้อง/เครื่อง/บริษัท', shortLabel: 'ทะเบียนหลัก', icon: Cpu },
@@ -76,13 +80,19 @@ const NAV_GROUPS: { title: string; items: NavItemConfig[] }[] = [
     ],
   },
   {
-    title: 'ผู้ใช้งานและสิทธิ์ระบบ',
+    title: 'ระบบและการตั้งค่า',
     items: [
       {
         id: 'users',
         label: 'ผู้ใช้งานและสิทธิ์การเข้าถึง',
         shortLabel: 'สิทธิ์ผู้ใช้',
         icon: ShieldCheck,
+      },
+      {
+        id: 'display',
+        label: 'การแสดงผลและธีม',
+        shortLabel: 'การแสดงผล',
+        icon: SlidersHorizontal,
       },
     ],
   },
@@ -97,6 +107,7 @@ export function LayoutShell({
   openCmCount,
   pendingPmCount,
   generalAcCount,
+  pendingCleaningPlan2570Count,
   pendingRoleCount,
   userDisplayName,
   userRoleLabel,
@@ -154,6 +165,9 @@ export function LayoutShell({
               let count: number | null = null;
               if (item.id === 'dashboard' && activeAlarmCount > 0) count = activeAlarmCount;
               if (item.id === 'general-ac' && generalAcCount > 0) count = generalAcCount;
+              if (item.id === 'cleaning-plan-2570' && pendingCleaningPlan2570Count > 0) {
+                count = pendingCleaningPlan2570Count;
+              }
               if (item.id === 'pm' && pendingPmCount > 0) count = pendingPmCount;
               if (item.id === 'cm' && openCmCount > 0) count = openCmCount;
               if (item.id === 'users' && permissions.canManageUsers && pendingRoleCount > 0) {
@@ -206,7 +220,12 @@ export function LayoutShell({
         className="p-4 border-t space-y-2.5"
         style={{ borderColor: 'var(--theme-sidebar-border)' }}
       >
-        <ThemePicker themeId={themeId} onChangeTheme={onChangeTheme} variant="sidebar" />
+        <ThemePicker
+          themeId={themeId}
+          onChangeTheme={onChangeTheme}
+          onOpenDisplaySettings={() => handleNavClick('display')}
+          variant="sidebar"
+        />
         <div className="min-w-0 pt-1">
           <p className="text-xs font-medium text-white truncate">{userDisplayName}</p>
           <p className="text-xs text-slate-400 truncate mt-0.5">{userRoleLabel}</p>

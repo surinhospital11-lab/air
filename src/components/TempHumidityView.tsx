@@ -10,6 +10,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { InspectionFormInput } from '../hooks/useHvacData';
+import { useDisplaySettings } from '../lib/DisplaySettingsContext';
 import {
   buildLocationFilterOptions,
   getFloorsForBuildingSelection,
@@ -47,6 +48,7 @@ export function TempHumidityView({
   defaultInspectorName,
   onRecordInspection,
 }: TempHumidityViewProps) {
+  const { diffIndicatorStyle } = useDisplaySettings();
   const [searchQuery, setSearchQuery] = useState('');
   const [buildingFilter, setBuildingFilter] = useState<string>('all');
   const [floorFilter, setFloorFilter] = useState<string>('all');
@@ -339,21 +341,35 @@ export function TempHumidityView({
                         </p>
                       </td>
                       <td
-                        className={`py-3 px-4 text-right font-mono tabular-nums ${
+                        className={`py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap ${
                           tempBad ? 'text-red-700 font-semibold' : 'text-slate-900'
                         }`}
                       >
                         {room.hasReading ? `${room.latestTemp.toFixed(1)} °C` : '--'}
+                        {diffIndicatorStyle === 'symbols' && room.hasReading && tempBad && (
+                          <span className="ml-1.5 text-[11px] font-semibold text-red-700">
+                            {room.latestTemp > room.tempMax
+                              ? `+${(room.latestTemp - room.tempMax).toFixed(1)}`
+                              : `−${(room.tempMin - room.latestTemp).toFixed(1)}`}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-500">
                         {room.tempMin} – {room.tempMax} °C
                       </td>
                       <td
-                        className={`py-3 px-4 text-right font-mono tabular-nums ${
+                        className={`py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap ${
                           rhBad ? 'text-red-700 font-semibold' : 'text-slate-900'
                         }`}
                       >
                         {room.hasReading ? `${room.latestRh.toFixed(0)} %RH` : '--'}
+                        {diffIndicatorStyle === 'symbols' && room.hasReading && rhBad && (
+                          <span className="ml-1.5 text-[11px] font-semibold text-red-700">
+                            {room.latestRh > room.rhMax
+                              ? `+${(room.latestRh - room.rhMax).toFixed(0)}`
+                              : `−${(room.rhMin - room.latestRh).toFixed(0)}`}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-500">
                         {room.rhMin} – {room.rhMax} %RH

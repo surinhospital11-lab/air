@@ -297,6 +297,30 @@
         "standardRange", "severity", "message", "status", "acknowledgedBy",
         "linkedCmTicketCode", "createdBy", "createdAt", "updatedAt"
       ]
+    },
+    "CleaningPlan2570Record": {
+      "title": "CleaningPlan2570Record",
+      "description": "Execution tracking and check-off status for Surin Hospital FY 2570 AC cleaning plan items",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "enum": ["surin-hospital"] },
+        "planItemId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9\\-_]+$" },
+        "itemNo": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "completed", "issue"] },
+        "completedDate": { "type": "string", "maxLength": 20 },
+        "checkedBy": { "type": "string", "maxLength": 100 },
+        "vendorName": { "type": "string", "maxLength": 150 },
+        "actualCost": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hospitalId", "planItemId", "itemNo", "status",
+        "completedDate", "checkedBy", "vendorName", "actualCost", "notes",
+        "createdBy", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -339,6 +363,10 @@
     "/alarms/{alarmId}": {
       "schema": { "$ref": "#/entities/EngineeringAlarm" },
       "description": "Out-of-specification engineering alarms and acknowledgements"
+    },
+    "/cleaningPlan2570/{planItemId}": {
+      "schema": { "$ref": "#/entities/CleaningPlan2570Record" },
+      "description": "FY 2570 AC cleaning plan execution checklist records"
     }
   }
 }

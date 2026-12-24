@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { InspectionFormInput } from '../hooks/useHvacData';
+import { useDisplaySettings } from '../lib/DisplaySettingsContext';
 import {
   buildLocationFilterOptions,
   getFloorsForBuildingSelection,
@@ -42,6 +43,7 @@ export function PressureMonitorView({
   defaultInspectorName,
   onRecordInspection,
 }: PressureMonitorViewProps) {
+  const { diffIndicatorStyle } = useDisplaySettings();
   const [modeFilter, setModeFilter] = useState<'all' | 'positive' | 'negative'>('all');
   const [buildingFilter, setBuildingFilter] = useState('all');
   const [floorFilter, setFloorFilter] = useState('all');
@@ -333,19 +335,28 @@ export function PressureMonitorView({
                 )}
               </div>
 
-              <div className="mt-4 flex items-baseline justify-between">
-                <span
-                  className={`text-2xl font-semibold font-mono tabular-nums ${
-                    !room.hasReading
-                      ? 'text-slate-400'
-                      : isOutOfSpec
-                        ? 'text-red-700'
-                        : 'text-slate-900'
-                  }`}
-                >
-                  {room.hasReading ? formatPressure(room.latestPressure) : '-- Pa'}
-                </span>
-                <span className="text-xs text-slate-500 font-mono tabular-nums">
+              <div className="mt-4 flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <span
+                    className={`text-2xl font-semibold font-mono tabular-nums ${
+                      !room.hasReading
+                        ? 'text-slate-400'
+                        : isOutOfSpec
+                          ? 'text-red-700'
+                          : 'text-slate-900'
+                    }`}
+                  >
+                    {room.hasReading ? formatPressure(room.latestPressure) : '-- Pa'}
+                  </span>
+                  {diffIndicatorStyle === 'symbols' && room.hasReading && isOutOfSpec && (
+                    <span className="text-xs font-mono font-semibold text-red-700 tabular-nums whitespace-nowrap">
+                      {room.latestPressure > room.pressureMax
+                        ? `+${(room.latestPressure - room.pressureMax).toFixed(1)}`
+                        : `−${(room.pressureMin - room.latestPressure).toFixed(1)}`}
+                    </span>
+                  )}
+                </div>
+                <span className="text-xs text-slate-500 font-mono tabular-nums shrink-0">
                   เกณฑ์ {formatPressure(room.pressureMin)} .. {formatPressure(room.pressureMax)}
                 </span>
               </div>
