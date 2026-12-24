@@ -11,13 +11,14 @@ import {
   Download,
   Edit3,
   Layers,
+  Plus,
   Search,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
   CLEANING_PLAN_2570_CATALOG,
-  CLEANING_PLAN_2570_TOTAL_BUDGET,
   type CleaningPlan2570CatalogItem,
   type CleaningPlan2570CategoryGroup,
 } from '../lib/cleaningPlan2570Data';
@@ -50,8 +51,43 @@ interface CleaningPlan2570ViewProps {
       vendorName?: string;
       actualCost?: number;
       notes?: string;
+      planFields?: {
+        department?: string;
+        buildingName?: string;
+        floorLabel?: string;
+        acType?: string;
+        btuRange?: string;
+        categoryGroup?: CleaningPlan2570CategoryGroup;
+        roundNumber?: number;
+        roundLabel?: string;
+        description?: string;
+        unitCount?: number;
+        unitPrice?: number;
+        plannedAmount?: number;
+      };
     }
   ) => Promise<void>;
+  onCreateItem?: (input: {
+    department: string;
+    buildingName: string;
+    floorLabel: string;
+    acType: string;
+    btuRange: string;
+    categoryGroup: CleaningPlan2570CategoryGroup;
+    roundNumber: number;
+    roundLabel: string;
+    description: string;
+    unitCount: number;
+    unitPrice: number;
+    plannedAmount: number;
+    status?: CleaningPlan2570Status;
+    completedDate?: string;
+    checkedBy?: string;
+    vendorName?: string;
+    actualCost?: number;
+    notes?: string;
+  }) => Promise<string>;
+  onDeleteItem?: (planItemId: string, itemNo: number, isCustom: boolean) => Promise<void>;
   onBatchUpdateItems: (
     targets: { id: string; itemNo: number; plannedAmount: number }[],
     updates: {
@@ -73,6 +109,7 @@ interface MergedPlanItem extends CleaningPlan2570CatalogItem {
   vendorName: string;
   actualCost: number;
   notes: string;
+  isCustom: boolean;
 }
 
 const STATUS_LABELS: Record<CleaningPlan2570Status, string> = {
@@ -96,6 +133,8 @@ export function CleaningPlan2570View({
   canEdit,
   isAdmin,
   onUpdateItem,
+  onCreateItem,
+  onDeleteItem,
   onBatchUpdateItems,
 }: CleaningPlan2570ViewProps) {
   const [viewMode, setViewMode] = useViewMode('cleaning_plan_2570', 'table');
@@ -115,7 +154,7 @@ export function CleaningPlan2570View({
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Edit modal state
+  // Edit modal state (execution + optional admin plan metadata)
   const [editingItem, setEditingItem] = useState<MergedPlanItem | null>(null);
   const [editStatus, setEditStatus] = useState<CleaningPlan2570Status>('completed');
   const [editDate, setEditDate] = useState(todayIsoDate());
@@ -123,7 +162,49 @@ export function CleaningPlan2570View({
   const [editVendorName, setEditVendorName] = useState('');
   const [editActualCost, setEditActualCost] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editDept, setEditDept] = useState('');
+  const [editBuilding, setEditBuilding] = useState('');
+  const [editFloor, setEditFloor] = useState('');
+  const [editAcType, setEditAcType] = useState('');
+  const [editBtuRange, setEditBtuRange] = useState('');
+  const [editCategoryGroup, setEditCategoryGroup] =
+    useState<CleaningPlan2570CategoryGroup>('general');
+  const [editRoundNumber, setEditRoundNumber] = useState('1');
+  const [editRoundLabel, setEditRoundLabel] = useState('ครั้งที่ 1');
+  const [editDescription, setEditDescription] = useState('');
+  const [editUnitCount, setEditUnitCount] = useState('1');
+  const [editUnitPrice, setEditUnitPrice] = useState('0');
+  const [editPlannedAmount, setEditPlannedAmount] = useState('0');
+  const [editError, setEditError] = useState<string | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+
+  // Create modal state (Admin)
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createDept, setCreateDept] = useState('');
+  const [createBuilding, setCreateBuilding] = useState('');
+  const [createFloor, setCreateFloor] = useState('ชั้น 1');
+  const [createAcType, setCreateAcType] = useState('แบบแยกส่วน');
+  const [createBtuRange, setCreateBtuRange] = useState('9,000-30,000 BTU');
+  const [createCategoryGroup, setCreateCategoryGroup] =
+    useState<CleaningPlan2570CategoryGroup>('general');
+  const [createRoundNumber, setCreateRoundNumber] = useState('1');
+  const [createRoundLabel, setCreateRoundLabel] = useState('ครั้งที่ 1');
+  const [createDescription, setCreateDescription] = useState('');
+  const [createUnitCount, setCreateUnitCount] = useState('1');
+  const [createUnitPrice, setCreateUnitPrice] = useState('0');
+  const [createPlannedAmount, setCreatePlannedAmount] = useState('0');
+  const [createStatus, setCreateStatus] = useState<CleaningPlan2570Status>('pending');
+  const [createVendorName, setCreateVendorName] = useState('');
+  const [createNotes, setCreateNotes] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createSaving, setCreateSaving] = useState(false);
+
+  // Delete confirmation modal state (Admin)
+  const [deleteTarget, setDeleteTarget] = useState<MergedPlanItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const canManagePlan = Boolean(isAdmin);
 
   const recordMap = useMemo(() => {
     const map = new Map<string, CleaningPlan2570Record>();
@@ -134,31 +215,104 @@ export function CleaningPlan2570View({
   }, [records]);
 
   const mergedItems = useMemo<MergedPlanItem[]>(() => {
-    return CLEANING_PLAN_2570_CATALOG.map((item) => {
+    const catalogIds = new Set<string>();
+    const items: MergedPlanItem[] = [];
+
+    for (const item of CLEANING_PLAN_2570_CATALOG) {
+      catalogIds.add(item.id);
       const rec = recordMap.get(item.id);
-      return {
+      if (rec?.isDeleted) continue;
+      items.push({
         ...item,
+        department: rec?.department !== undefined ? rec.department : item.department,
+        buildingName: rec?.buildingName !== undefined ? rec.buildingName : item.buildingName,
+        floorLabel: rec?.floorLabel !== undefined ? rec.floorLabel : item.floorLabel,
+        acType: rec?.acType !== undefined ? rec.acType : item.acType,
+        btuRange: rec?.btuRange !== undefined ? rec.btuRange : item.btuRange,
+        categoryGroup:
+          rec?.categoryGroup === 'general' || rec?.categoryGroup === 'specialized'
+            ? rec.categoryGroup
+            : item.categoryGroup,
+        roundNumber: rec?.roundNumber !== undefined ? rec.roundNumber : item.roundNumber,
+        roundLabel: rec?.roundLabel !== undefined ? rec.roundLabel : item.roundLabel,
+        description: rec?.description !== undefined ? rec.description : item.description,
+        unitCount: rec?.unitCount !== undefined ? rec.unitCount : item.unitCount,
+        unitPrice: rec?.unitPrice !== undefined ? rec.unitPrice : item.unitPrice,
+        plannedAmount: rec?.plannedAmount !== undefined ? rec.plannedAmount : item.plannedAmount,
         status: rec?.status || 'pending',
         completedDate: rec?.completedDate || '',
         checkedBy: rec?.checkedBy || '',
         vendorName: rec?.vendorName || '',
         actualCost: rec?.actualCost ?? 0,
         notes: rec?.notes || '',
-      };
-    });
-  }, [recordMap]);
+        isCustom: false,
+      });
+    }
+
+    for (const rec of records) {
+      const key = rec.planItemId || rec.id;
+      if (catalogIds.has(key) || rec.isDeleted) continue;
+      items.push({
+        id: key,
+        itemNo: rec.itemNo,
+        rawDepartment: rec.department || '',
+        department: rec.department || 'ไม่ระบุหน่วยงาน',
+        description: rec.description || 'รายการบำรุงรักษาเพิ่มเติม',
+        buildingName: rec.buildingName || 'ไม่ระบุอาคาร',
+        floorLabel: rec.floorLabel || '-',
+        acType: rec.acType || 'แบบแยกส่วน',
+        btuRange: rec.btuRange || '-',
+        categoryGroup: rec.categoryGroup === 'specialized' ? 'specialized' : 'general',
+        roundNumber: rec.roundNumber ?? 1,
+        roundLabel:
+          rec.roundLabel ||
+          ((rec.roundNumber ?? 1) === 0
+            ? 'เหมาจ่ายรายปี'
+            : `ครั้งที่ ${rec.roundNumber ?? 1}`),
+        unitCount: rec.unitCount ?? 0,
+        qty: 1,
+        unitPrice: rec.unitPrice ?? 0,
+        plannedAmount: rec.plannedAmount ?? 0,
+        status: rec.status || 'pending',
+        completedDate: rec.completedDate || '',
+        checkedBy: rec.checkedBy || '',
+        vendorName: rec.vendorName || '',
+        actualCost: rec.actualCost ?? 0,
+        notes: rec.notes || '',
+        isCustom: true,
+      });
+    }
+
+    return items.sort((a, b) => a.itemNo - b.itemNo);
+  }, [recordMap, records]);
 
   const buildingOptions = useMemo(
-    () => Array.from(new Set(CLEANING_PLAN_2570_CATALOG.map((i) => i.buildingName))).sort((a, b) => a.localeCompare(b, 'th')),
-    []
+    () =>
+      Array.from(new Set(mergedItems.map((i) => i.buildingName))).sort((a, b) =>
+        a.localeCompare(b, 'th')
+      ),
+    [mergedItems]
   );
   const deptOptions = useMemo(
-    () => Array.from(new Set(CLEANING_PLAN_2570_CATALOG.map((i) => i.department))).sort((a, b) => a.localeCompare(b, 'th')),
-    []
+    () =>
+      Array.from(new Set(mergedItems.map((i) => i.department))).sort((a, b) =>
+        a.localeCompare(b, 'th')
+      ),
+    [mergedItems]
   );
   const btuOptions = useMemo(
-    () => Array.from(new Set(CLEANING_PLAN_2570_CATALOG.map((i) => i.btuRange))).sort((a, b) => a.localeCompare(b, 'th')),
-    []
+    () =>
+      Array.from(new Set(mergedItems.map((i) => i.btuRange))).sort((a, b) =>
+        a.localeCompare(b, 'th')
+      ),
+    [mergedItems]
+  );
+  const acTypeOptions = useMemo(
+    () =>
+      Array.from(new Set(mergedItems.map((i) => i.acType))).sort((a, b) =>
+        a.localeCompare(b, 'th')
+      ),
+    [mergedItems]
   );
 
   const overallStats = useMemo(() => {
@@ -166,12 +320,14 @@ export function CleaningPlan2570View({
     let inProgressCount = 0;
     let issueCount = 0;
     let pendingCount = 0;
+    let totalPlannedBudget = 0;
     let completedPlannedBudget = 0;
     let totalActualCost = 0;
     let totalUnitActions = 0;
     let completedUnitActions = 0;
 
     for (const item of mergedItems) {
+      totalPlannedBudget += item.plannedAmount;
       totalUnitActions += item.unitCount;
       if (item.status === 'completed') {
         completedCount += 1;
@@ -199,6 +355,7 @@ export function CleaningPlan2570View({
       issueCount,
       pendingCount,
       pct,
+      totalPlannedBudget,
       completedPlannedBudget,
       totalActualCost,
       totalUnitActions,
@@ -412,6 +569,7 @@ export function CleaningPlan2570View({
 
   const openEditModal = (item: MergedPlanItem) => {
     setEditingItem(item);
+    setEditError(null);
     setEditStatus(item.status === 'pending' ? 'completed' : item.status);
     setEditDate(item.completedDate || todayIsoDate());
     setEditCheckedBy(item.checkedBy || defaultStaffName);
@@ -420,14 +578,32 @@ export function CleaningPlan2570View({
       item.actualCost > 0 ? String(item.actualCost) : String(item.plannedAmount)
     );
     setEditNotes(item.notes || '');
+    setEditDept(item.department);
+    setEditBuilding(item.buildingName);
+    setEditFloor(item.floorLabel);
+    setEditAcType(item.acType);
+    setEditBtuRange(item.btuRange);
+    setEditCategoryGroup(item.categoryGroup);
+    setEditRoundNumber(String(item.roundNumber));
+    setEditRoundLabel(item.roundLabel);
+    setEditDescription(item.description);
+    setEditUnitCount(String(item.unitCount));
+    setEditUnitPrice(String(item.unitPrice));
+    setEditPlannedAmount(String(item.plannedAmount));
   };
 
   const handleSaveEditModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingItem) return;
+    if (isAdmin && !editDescription.trim()) {
+      setEditError('กรุณาระบุรายละเอียดรายการตามแผน');
+      return;
+    }
     setEditSaving(true);
+    setEditError(null);
     setActionError(null);
     try {
+      const roundNum = Math.max(0, Math.min(12, Math.round(Number(editRoundNumber) || 0)));
       await onUpdateItem(editingItem.id, editingItem.itemNo, {
         status: editStatus,
         completedDate: editStatus === 'completed' ? editDate || todayIsoDate() : editDate,
@@ -435,13 +611,119 @@ export function CleaningPlan2570View({
         vendorName: editVendorName,
         actualCost: Number(editActualCost) || 0,
         notes: editNotes,
+        ...(isAdmin
+          ? {
+              planFields: {
+                department: editDept.trim() || 'ไม่ระบุหน่วยงาน',
+                buildingName: editBuilding.trim() || 'ไม่ระบุอาคาร',
+                floorLabel: editFloor.trim() || '-',
+                acType: editAcType.trim() || 'แบบแยกส่วน',
+                btuRange: editBtuRange.trim() || '-',
+                categoryGroup: editCategoryGroup,
+                roundNumber: roundNum,
+                roundLabel:
+                  editRoundLabel.trim() ||
+                  (roundNum === 0 ? 'เหมาจ่ายรายปี' : `ครั้งที่ ${roundNum}`),
+                description: editDescription.trim(),
+                unitCount: Math.max(0, Math.round(Number(editUnitCount) || 0)),
+                unitPrice: Math.max(0, Number(editUnitPrice) || 0),
+                plannedAmount: Math.max(0, Number(editPlannedAmount) || 0),
+              },
+            }
+          : {}),
       });
       setActionNotice(`อัปเดตรายละเอียดรายการ #${editingItem.itemNo} เรียบร้อยแล้ว`);
       setEditingItem(null);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการบันทึกข้อมูล');
+      setEditError(err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการบันทึกข้อมูล');
     } finally {
       setEditSaving(false);
+    }
+  };
+
+  const openCreateModal = () => {
+    setCreateDept(deptFilter !== 'all' ? deptFilter : '');
+    setCreateBuilding(buildingFilter !== 'all' ? buildingFilter : '');
+    setCreateFloor('ชั้น 1');
+    setCreateAcType('แบบแยกส่วน');
+    setCreateBtuRange('9,000-30,000 BTU');
+    setCreateCategoryGroup('general');
+    setCreateRoundNumber('1');
+    setCreateRoundLabel('ครั้งที่ 1');
+    setCreateDescription('');
+    setCreateUnitCount('1');
+    setCreateUnitPrice('0');
+    setCreatePlannedAmount('0');
+    setCreateStatus('pending');
+    setCreateVendorName('');
+    setCreateNotes('');
+    setCreateError(null);
+    setCreateOpen(true);
+  };
+
+  const handleSaveCreateModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCreateItem) return;
+    if (!createBuilding.trim()) {
+      setCreateError('กรุณาระบุชื่ออาคารหรือพื้นที่');
+      return;
+    }
+    if (!createDescription.trim()) {
+      setCreateError('กรุณาระบุรายละเอียดรายการล้าง/บำรุงรักษา');
+      return;
+    }
+    setCreateSaving(true);
+    setCreateError(null);
+    setActionError(null);
+    try {
+      const roundNum = Math.max(0, Math.min(12, Math.round(Number(createRoundNumber) || 0)));
+      await onCreateItem({
+        department: createDept.trim() || 'ไม่ระบุหน่วยงาน',
+        buildingName: createBuilding.trim(),
+        floorLabel: createFloor.trim() || '-',
+        acType: createAcType.trim() || 'แบบแยกส่วน',
+        btuRange: createBtuRange.trim() || '-',
+        categoryGroup: createCategoryGroup,
+        roundNumber: roundNum,
+        roundLabel:
+          createRoundLabel.trim() ||
+          (roundNum === 0 ? 'เหมาจ่ายรายปี' : `ครั้งที่ ${roundNum}`),
+        description: createDescription.trim(),
+        unitCount: Math.max(0, Math.round(Number(createUnitCount) || 0)),
+        unitPrice: Math.max(0, Number(createUnitPrice) || 0),
+        plannedAmount: Math.max(0, Number(createPlannedAmount) || 0),
+        status: createStatus,
+        vendorName: createVendorName,
+        notes: createNotes,
+      });
+      setActionNotice(`เพิ่มรายการแผนใหม่ "${createBuilding.trim()}" เรียบร้อยแล้ว`);
+      setCreateOpen(false);
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'ไม่สามารถเพิ่มรายการแผนได้');
+    } finally {
+      setCreateSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !onDeleteItem) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    setActionError(null);
+    try {
+      await onDeleteItem(deleteTarget.id, deleteTarget.itemNo, deleteTarget.isCustom);
+      setSelectedIds((prev) => {
+        if (!prev.has(deleteTarget.id)) return prev;
+        const next = new Set(prev);
+        next.delete(deleteTarget.id);
+        return next;
+      });
+      setActionNotice(`ลบรายการ #${String(deleteTarget.itemNo).padStart(3, '0')} (${deleteTarget.buildingName}) เรียบร้อยแล้ว`);
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'ไม่สามารถลบรายการได้');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -520,7 +802,11 @@ export function CleaningPlan2570View({
             แผนปฏิบัติการล้างและบำรุงรักษาเครื่องปรับอากาศ ประจำปีงบประมาณ 2570
           </h2>
           <p className="text-xs sm:text-sm text-slate-600">
-            แยกเช็กความคืบหน้าครบทั้ง <span className="font-mono tabular-nums font-semibold text-slate-900">235</span> รายการตามแผนจัดจ้างโรงพยาบาลสุรินทร์ ครอบคลุมทั้งแอร์ทั่วไปและระบบเฉพาะทาง/ความดัน
+            แยกเช็กความคืบหน้าครบทั้ง{' '}
+            <span className="font-mono tabular-nums font-semibold text-slate-900">
+              {overallStats.totalCount}
+            </span>{' '}
+            รายการตามแผนจัดจ้างโรงพยาบาลสุรินทร์ ครอบคลุมทั้งแอร์ทั่วไปและระบบเฉพาะทาง/ความดัน
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -533,6 +819,16 @@ export function CleaningPlan2570View({
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span>ส่งออก CSV ({filteredItems.length})</span>
           </button>
+          {canManagePlan && onCreateItem && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>เพิ่มรายการแผน</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -575,7 +871,9 @@ export function CleaningPlan2570View({
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
           <span className="text-xs font-medium text-slate-500 block">วงเงินงบประมาณแผนปี 2570</span>
           <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {CLEANING_PLAN_2570_TOTAL_BUDGET.toLocaleString('th-TH')}
+            {overallStats.totalPlannedBudget.toLocaleString('th-TH', {
+              maximumFractionDigits: 2,
+            })}
             <span className="text-xs font-sans font-normal text-slate-500 ml-1.5">บาท</span>
           </div>
           <p className="text-[11px] text-slate-500 font-mono tabular-nums">
@@ -661,7 +959,7 @@ export function CleaningPlan2570View({
                 [
                   { id: 'building', label: 'ตามอาคาร/พื้นที่' },
                   { id: 'department', label: 'ตามหน่วยงาน' },
-                  { id: 'flat', label: 'เรียงลำดับ 1–235' },
+                  { id: 'flat', label: `เรียงลำดับ (${overallStats.totalCount})` },
                 ] as const
               ).map((g) => (
                 <button
@@ -778,7 +1076,7 @@ export function CleaningPlan2570View({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-500">
           <span>
             แสดง <strong className="font-mono tabular-nums text-slate-900">{filteredItems.length}</strong> จาก{' '}
-            <strong className="font-mono tabular-nums text-slate-900">235</strong> รายการ · ล้างแล้ว{' '}
+            <strong className="font-mono tabular-nums text-slate-900">{overallStats.totalCount}</strong> รายการ · ล้างแล้ว{' '}
             <strong className="font-mono tabular-nums text-emerald-700">{filteredTotals.doneCount}</strong> รายการ · รวม{' '}
             <strong className="font-mono tabular-nums text-slate-900">{filteredTotals.unitSum.toLocaleString('th-TH')}</strong> เครื่อง·ครั้ง · งบรวม{' '}
             <strong className="font-mono tabular-nums text-slate-900">{formatCurrencyTHB(filteredTotals.plannedSum)}</strong>
@@ -851,7 +1149,7 @@ export function CleaningPlan2570View({
             onClick={resetFilters}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 cursor-pointer"
           >
-            แสดงทั้งหมด 235 รายการ
+            แสดงทั้งหมด {overallStats.totalCount} รายการ
           </button>
         </div>
       ) : (
@@ -1072,11 +1370,27 @@ export function CleaningPlan2570View({
                                           <button
                                             type="button"
                                             onClick={() => openEditModal(item)}
-                                            title="บันทึกผล/ผู้รับจ้าง/หมายเหตุ"
+                                            title={isAdmin ? 'แก้ไขรายการแผน / บันทึกผล' : 'บันทึกผล/ผู้รับจ้าง/หมายเหตุ'}
                                             className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 hover:border-slate-300 bg-white rounded-md cursor-pointer"
                                           >
                                             <Edit3 className="w-3.5 h-3.5" />
-                                            <span className="hidden sm:inline">บันทึกผล</span>
+                                            <span className="hidden sm:inline">
+                                              {isAdmin ? 'แก้ไข' : 'บันทึกผล'}
+                                            </span>
+                                          </button>
+                                        )}
+                                        {canManagePlan && onDeleteItem && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setDeleteTarget(item);
+                                              setDeleteError(null);
+                                            }}
+                                            title="ลบรายการแผนปี 2570 (Admin)"
+                                            aria-label={`ลบรายการ ${item.itemNo}`}
+                                            className="inline-flex items-center justify-center p-1.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 border border-rose-200 bg-white rounded-md cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
                                           </button>
                                         )}
                                       </div>
@@ -1179,7 +1493,21 @@ export function CleaningPlan2570View({
                                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                                     >
                                       <Edit3 className="w-3.5 h-3.5" />
-                                      <span>รายละเอียด</span>
+                                      <span>{isAdmin ? 'แก้ไข' : 'รายละเอียด'}</span>
+                                    </button>
+                                  )}
+                                  {canManagePlan && onDeleteItem && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDeleteTarget(item);
+                                        setDeleteError(null);
+                                      }}
+                                      title="ลบรายการแผนปี 2570 (Admin)"
+                                      aria-label={`ลบรายการ ${item.itemNo}`}
+                                      className="inline-flex items-center justify-center p-1.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 border border-rose-200 bg-white rounded-lg cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                   {item.status !== 'completed' ? (
@@ -1299,7 +1627,22 @@ export function CleaningPlan2570View({
                                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                                       >
                                         <Edit3 className="w-3.5 h-3.5" />
-                                        <span>บันทึกผล</span>
+                                        <span>{isAdmin ? 'แก้ไขรายการ' : 'บันทึกผล'}</span>
+                                      </button>
+                                    )}
+                                    {canManagePlan && onDeleteItem && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDeleteTarget(item);
+                                          setDeleteError(null);
+                                        }}
+                                        title="ลบรายการแผนปี 2570 (Admin)"
+                                        aria-label={`ลบรายการ ${item.itemNo}`}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:text-rose-800 hover:bg-rose-50 border border-rose-200 bg-white rounded-lg whitespace-nowrap cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>ลบ</span>
                                       </button>
                                     )}
                                     {item.status !== 'completed' ? (
@@ -1338,14 +1681,42 @@ export function CleaningPlan2570View({
         </div>
       )}
 
-      {/* Edit Detail Modal */}
+      {/* Shared datalists for plan item forms */}
+      <datalist id="cleaning2570-building-options">
+        {buildingOptions.map((b) => (
+          <option key={b} value={b} />
+        ))}
+      </datalist>
+      <datalist id="cleaning2570-dept-options">
+        {deptOptions.map((d) => (
+          <option key={d} value={d} />
+        ))}
+      </datalist>
+      <datalist id="cleaning2570-actype-options">
+        {acTypeOptions.map((t) => (
+          <option key={t} value={t} />
+        ))}
+      </datalist>
+      <datalist id="cleaning2570-btu-options">
+        {btuOptions.map((b) => (
+          <option key={b} value={b} />
+        ))}
+      </datalist>
+      <datalist id="cleaning2570-vendor-options">
+        {vendors.map((v) => (
+          <option key={v.id} value={v.name} />
+        ))}
+      </datalist>
+
+      {/* Edit Detail & Admin Plan Metadata Modal */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full overflow-hidden shadow-xl">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full overflow-hidden shadow-xl my-auto max-h-[92vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-slate-900 truncate">
-                  บันทึกผลการล้างรายการ #{String(editingItem.itemNo).padStart(3, '0')}
+                  {isAdmin ? 'แก้ไขรายการแผนและบันทึกผล' : 'บันทึกผลการล้างรายการ'} #
+                  {String(editingItem.itemNo).padStart(3, '0')}
                 </h3>
                 <p className="text-xs text-slate-500 truncate mt-0.5">
                   {editingItem.buildingName} · {editingItem.department} · {editingItem.roundLabel}
@@ -1360,14 +1731,180 @@ export function CleaningPlan2570View({
               </button>
             </div>
 
-            <form onSubmit={handleSaveEditModal} className="p-5 space-y-4 text-xs">
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
-                <p className="font-medium text-slate-900">{editingItem.description}</p>
-                <p className="text-slate-600 font-mono tabular-nums">
-                  จำนวน {editingItem.unitCount.toLocaleString('th-TH')} เครื่อง · งบประมาณแผน{' '}
-                  {formatCurrencyTHB(editingItem.plannedAmount)}
-                </p>
-              </div>
+            <form
+              onSubmit={handleSaveEditModal}
+              className="p-5 space-y-4 text-xs overflow-y-auto flex-1"
+            >
+              {editError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 rounded-lg">
+                  {editError}
+                </div>
+              )}
+
+              {isAdmin ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
+                  <p className="font-semibold text-slate-800">ข้อมูลรายการตามแผน (เฉพาะผู้ดูแลระบบ)</p>
+                  <label className="block space-y-1">
+                    <span className="font-medium text-slate-700">รายละเอียดรายการ</span>
+                    <textarea
+                      rows={2}
+                      required
+                      maxLength={400}
+                      value={editDescription}
+                      onChange={(e) => setEditDescription(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white resize-none"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">กลุ่มงาน/หน่วยงาน</span>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        list="cleaning2570-dept-options"
+                        value={editDept}
+                        onChange={(e) => setEditDept(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">อาคาร/พื้นที่</span>
+                      <input
+                        type="text"
+                        required
+                        maxLength={120}
+                        list="cleaning2570-building-options"
+                        value={editBuilding}
+                        onChange={(e) => setEditBuilding(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">ชั้น</span>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={editFloor}
+                        onChange={(e) => setEditFloor(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">หมวดเครื่อง</span>
+                      <select
+                        value={editCategoryGroup}
+                        onChange={(e) =>
+                          setEditCategoryGroup(e.target.value as CleaningPlan2570CategoryGroup)
+                        }
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="general">แอร์ทั่วไป</option>
+                        <option value="specialized">ระบบเฉพาะทาง / ขนาดใหญ่</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">ประเภทเครื่อง</span>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        list="cleaning2570-actype-options"
+                        value={editAcType}
+                        onChange={(e) => setEditAcType(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">ขนาด BTU</span>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        list="cleaning2570-btu-options"
+                        value={editBtuRange}
+                        onChange={(e) => setEditBtuRange(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">รอบที่ (0=เหมา)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={12}
+                        value={editRoundNumber}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditRoundNumber(val);
+                          const n = Math.round(Number(val));
+                          if (Number.isFinite(n) && n >= 0) {
+                            setEditRoundLabel(n === 0 ? 'เหมาจ่ายรายปี' : `ครั้งที่ ${n}`);
+                          }
+                        }}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-mono tabular-nums"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">ป้ายรอบ</span>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={editRoundLabel}
+                        onChange={(e) => setEditRoundLabel(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">จำนวนเครื่อง</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000}
+                        value={editUnitCount}
+                        onChange={(e) => setEditUnitCount(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-mono tabular-nums"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">ราคา/หน่วย</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000000}
+                        step="0.01"
+                        value={editUnitPrice}
+                        onChange={(e) => setEditUnitPrice(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-mono tabular-nums"
+                      />
+                    </label>
+                    <label className="block space-y-1 col-span-2 sm:col-span-1">
+                      <span className="font-medium text-slate-700">งบแผน (บาท)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000000}
+                        step="0.01"
+                        value={editPlannedAmount}
+                        onChange={(e) => setEditPlannedAmount(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-mono tabular-nums"
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+                  <p className="font-medium text-slate-900">{editingItem.description}</p>
+                  <p className="text-slate-600 font-mono tabular-nums">
+                    จำนวน {editingItem.unitCount.toLocaleString('th-TH')} เครื่อง · งบประมาณแผน{' '}
+                    {formatCurrencyTHB(editingItem.plannedAmount)}
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
@@ -1433,17 +1970,12 @@ export function CleaningPlan2570View({
                   placeholder="ระบุชื่อบริษัทผู้รับจ้าง หรือเลือกจากทะเบียน"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                 />
-                <datalist id="cleaning2570-vendor-options">
-                  {vendors.map((v) => (
-                    <option key={v.id} value={v.name} />
-                  ))}
-                </datalist>
               </label>
 
               <label className="block space-y-1">
                 <span className="font-medium text-slate-700">หมายเหตุ / รายละเอียดเพิ่มเติม</span>
                 <textarea
-                  rows={3}
+                  rows={2}
                   maxLength={600}
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
@@ -1465,10 +1997,346 @@ export function CleaningPlan2570View({
                   disabled={editSaving}
                   className="px-4 py-2 font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer disabled:opacity-60"
                 >
-                  {editSaving ? 'กำลังบันทึก...' : 'บันทึกผลการตรวจเช็ก'}
+                  {editSaving ? 'กำลังบันทึก...' : 'บันทึกการเปลี่ยนแปลง'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Create New Plan Item Modal (Admin) */}
+      {createOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full overflow-hidden shadow-xl my-auto max-h-[92vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  เพิ่มรายการในแผนล้างและบำรุงรักษา ปี 2570
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  สำหรับผู้ดูแลระบบ (Admin) เพิ่มรายการใหม่เข้าสู่แผนและติดตามเช็กผลได้ทันที
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveCreateModal}
+              className="p-5 space-y-4 text-xs overflow-y-auto flex-1"
+            >
+              {createError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 rounded-lg">
+                  {createError}
+                </div>
+              )}
+
+              <label className="block space-y-1">
+                <span className="font-medium text-slate-700">
+                  รายละเอียดรายการ <span className="text-rose-600">*</span>
+                </span>
+                <textarea
+                  rows={2}
+                  required
+                  maxLength={400}
+                  value={createDescription}
+                  onChange={(e) => setCreateDescription(e.target.value)}
+                  placeholder="เช่น ค่าจ้างเหมาล้างเครื่องปรับอากาศ แบบแยกส่วน ขนาด 9,000-30,000 BTU อาคาร..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg resize-none"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">กลุ่มงาน / หน่วยงาน</span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    list="cleaning2570-dept-options"
+                    value={createDept}
+                    onChange={(e) => setCreateDept(e.target.value)}
+                    placeholder="เช่น กลุ่มงานพัสดุ"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">
+                    อาคาร / พื้นที่ <span className="text-rose-600">*</span>
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    list="cleaning2570-building-options"
+                    value={createBuilding}
+                    onChange={(e) => setCreateBuilding(e.target.value)}
+                    placeholder="เช่น อาคาร 100 ปี"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">ชั้น</span>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={createFloor}
+                    onChange={(e) => setCreateFloor(e.target.value)}
+                    placeholder="เช่น ชั้น 1"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">หมวดเครื่อง</span>
+                  <select
+                    value={createCategoryGroup}
+                    onChange={(e) =>
+                      setCreateCategoryGroup(e.target.value as CleaningPlan2570CategoryGroup)
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="general">แอร์ทั่วไป (แยกส่วน/ท่อส่งลม)</option>
+                    <option value="specialized">ระบบเฉพาะทาง / ขนาดใหญ่</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">ประเภทเครื่อง</span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    list="cleaning2570-actype-options"
+                    value={createAcType}
+                    onChange={(e) => setCreateAcType(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">ขนาด BTU</span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    list="cleaning2570-btu-options"
+                    value={createBtuRange}
+                    onChange={(e) => setCreateBtuRange(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">รอบที่ (0=เหมา)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={12}
+                    value={createRoundNumber}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCreateRoundNumber(val);
+                      const n = Math.round(Number(val));
+                      if (Number.isFinite(n) && n >= 0) {
+                        setCreateRoundLabel(n === 0 ? 'เหมาจ่ายรายปี' : `ครั้งที่ ${n}`);
+                      }
+                    }}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono tabular-nums"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">ป้ายรอบ</span>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={createRoundLabel}
+                    onChange={(e) => setCreateRoundLabel(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">จำนวนเครื่อง</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={createUnitCount}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCreateUnitCount(val);
+                      const p = Number(createUnitPrice);
+                      const u = Number(val);
+                      if (p > 0 && u >= 0) {
+                        setCreatePlannedAmount(String(Math.round(p * u * 100) / 100));
+                      }
+                    }}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono tabular-nums"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">ราคา/หน่วย</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000000}
+                    step="0.01"
+                    value={createUnitPrice}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCreateUnitPrice(val);
+                      const p = Number(val);
+                      const u = Number(createUnitCount);
+                      if (p >= 0 && u > 0) {
+                        setCreatePlannedAmount(String(Math.round(p * u * 100) / 100));
+                      }
+                    }}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono tabular-nums"
+                  />
+                </label>
+                <label className="block space-y-1 col-span-2 sm:col-span-1">
+                  <span className="font-medium text-slate-700">งบแผน (บาท)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000000}
+                    step="0.01"
+                    value={createPlannedAmount}
+                    onChange={(e) => setCreatePlannedAmount(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">สถานะเริ่มต้น</span>
+                  <select
+                    value={createStatus}
+                    onChange={(e) => setCreateStatus(e.target.value as CleaningPlan2570Status)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="pending">ยังไม่ล้าง</option>
+                    <option value="in_progress">กำลังดำเนินการ</option>
+                    <option value="completed">ล้างแล้ว</option>
+                    <option value="issue">ติดปัญหา / รอแก้ไข</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700">บริษัท / ผู้รับจ้าง</span>
+                  <input
+                    type="text"
+                    maxLength={150}
+                    list="cleaning2570-vendor-options"
+                    value={createVendorName}
+                    onChange={(e) => setCreateVendorName(e.target.value)}
+                    placeholder="ระบุหรือเลือกจากทะเบียน"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="font-medium text-slate-700">หมายเหตุ</span>
+                <textarea
+                  rows={2}
+                  maxLength={600}
+                  value={createNotes}
+                  onChange={(e) => setCreateNotes(e.target.value)}
+                  placeholder="ข้อมูลเพิ่มเติมหรืออ้างอิงเอกสาร..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg resize-none"
+                />
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="px-4 py-2 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={createSaving}
+                  className="px-4 py-2 font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  {createSaving ? 'กำลังเพิ่มรายการ...' : 'เพิ่มรายการเข้าแผน'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal (Admin) */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-700">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <h3 className="text-sm font-semibold">ยืนยันการลบรายการแผนปี 2570</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {deleteError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 rounded-lg">
+                  {deleteError}
+                </div>
+              )}
+
+              <p className="text-slate-700 leading-relaxed">
+                คุณต้องการลบรายการ{' '}
+                <strong className="font-mono text-slate-900">
+                  #{String(deleteTarget.itemNo).padStart(3, '0')}
+                </strong>{' '}
+                ออกจากแผนปฏิบัติการล้างและบำรุงรักษาปี 2570 ใช่หรือไม่?
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+                <p className="font-medium text-slate-900">{deleteTarget.description}</p>
+                <p className="text-slate-600">
+                  {deleteTarget.buildingName} · {deleteTarget.floorLabel} · {deleteTarget.department}
+                </p>
+                <p className="text-slate-500 font-mono tabular-nums">
+                  {deleteTarget.roundLabel} · {deleteTarget.unitCount.toLocaleString('th-TH')} เครื่อง ·{' '}
+                  {formatCurrencyTHB(deleteTarget.plannedAmount)}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => setDeleteTarget(null)}
+                  className="px-4 py-2 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={handleConfirmDelete}
+                  className="px-4 py-2 font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  {deleteBusy ? 'กำลังลบ...' : 'ยืนยันลบรายการ'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

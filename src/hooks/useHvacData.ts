@@ -548,7 +548,7 @@ export function useHvacData() {
       query(
         collection(db, 'cleaningPlan2570'),
         where('hospitalId', '==', HOSPITAL_ID),
-        limit(300)
+        limit(500)
       ),
       (snap) => {
         const list = snap.docs
@@ -2267,10 +2267,26 @@ export function useHvacData() {
         vendorName?: string;
         actualCost?: number;
         notes?: string;
+        planFields?: {
+          department?: string;
+          buildingName?: string;
+          floorLabel?: string;
+          acType?: string;
+          btuRange?: string;
+          categoryGroup?: 'general' | 'specialized';
+          roundNumber?: number;
+          roundLabel?: string;
+          description?: string;
+          unitCount?: number;
+          unitPrice?: number;
+          plannedAmount?: number;
+        };
       }
     ) => {
       if (!user) return;
-      const existing = cleaningPlan2570Records.find((r) => r.planItemId === planItemId || r.id === planItemId);
+      const existing = cleaningPlan2570Records.find(
+        (r) => r.planItemId === planItemId || r.id === planItemId
+      );
       const actor =
         staffProfile?.displayName || user.displayName || 'เจ้าหน้าที่วิศวกรรม';
       const resolvedCompletedDate =
@@ -2280,7 +2296,10 @@ export function useHvacData() {
       const resolvedCheckedBy =
         updates.status === 'completed'
           ? sanitizeString(updates.checkedBy || actor, FIELD_LIMITS.inspectorName.max)
-          : sanitizeString(updates.checkedBy ?? (existing?.checkedBy || ''), FIELD_LIMITS.inspectorName.max);
+          : sanitizeString(
+              updates.checkedBy ?? (existing?.checkedBy || ''),
+              FIELD_LIMITS.inspectorName.max
+            );
       const resolvedVendorName = sanitizeString(
         updates.vendorName ?? (existing?.vendorName || ''),
         FIELD_LIMITS.vendorName.max
@@ -2295,6 +2314,47 @@ export function useHvacData() {
         FIELD_LIMITS.notes.max
       );
 
+      const adminMetaPayload: Record<string, unknown> = {};
+      if (isAdmin && updates.planFields) {
+        const pf = updates.planFields;
+        if (pf.department !== undefined) {
+          adminMetaPayload.department = sanitizeString(pf.department, 120);
+        }
+        if (pf.buildingName !== undefined) {
+          adminMetaPayload.buildingName = sanitizeString(pf.buildingName, 120);
+        }
+        if (pf.floorLabel !== undefined) {
+          adminMetaPayload.floorLabel = sanitizeString(pf.floorLabel, 60);
+        }
+        if (pf.acType !== undefined) {
+          adminMetaPayload.acType = sanitizeString(pf.acType, 80);
+        }
+        if (pf.btuRange !== undefined) {
+          adminMetaPayload.btuRange = sanitizeString(pf.btuRange, 80);
+        }
+        if (pf.categoryGroup !== undefined) {
+          adminMetaPayload.categoryGroup = pf.categoryGroup;
+        }
+        if (pf.roundNumber !== undefined) {
+          adminMetaPayload.roundNumber = clampNumber(Math.round(pf.roundNumber), 0, 12);
+        }
+        if (pf.roundLabel !== undefined) {
+          adminMetaPayload.roundLabel = sanitizeString(pf.roundLabel, 60);
+        }
+        if (pf.description !== undefined) {
+          adminMetaPayload.description = sanitizeString(pf.description, 400);
+        }
+        if (pf.unitCount !== undefined) {
+          adminMetaPayload.unitCount = clampNumber(Math.round(pf.unitCount), 0, 10000);
+        }
+        if (pf.unitPrice !== undefined) {
+          adminMetaPayload.unitPrice = clampNumber(pf.unitPrice, 0, 10000000);
+        }
+        if (pf.plannedAmount !== undefined) {
+          adminMetaPayload.plannedAmount = clampNumber(pf.plannedAmount, 0, 10000000);
+        }
+      }
+
       if (existing) {
         if (!isAdmin && existing.status === 'completed') {
           return;
@@ -2307,10 +2367,12 @@ export function useHvacData() {
             vendorName: resolvedVendorName,
             actualCost: resolvedActualCost,
             notes: resolvedNotes,
+            ...adminMetaPayload,
             updatedAt: serverTimestamp(),
           });
         } catch (err) {
           handleFirestoreError(err, OperationType.UPDATE, `cleaningPlan2570/${planItemId}`);
+          throw err;
         }
       } else {
         try {
@@ -2324,16 +2386,164 @@ export function useHvacData() {
             vendorName: resolvedVendorName,
             actualCost: resolvedActualCost,
             notes: resolvedNotes,
+            ...adminMetaPayload,
             createdBy: user.uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, `cleaningPlan2570/${planItemId}`);
+          throw err;
         }
       }
     },
     [user, staffProfile, cleaningPlan2570Records, isAdmin]
+  );
+
+  const createCleaningPlan2570Item = useCallback(
+    async (input: {
+      itemNo?: number;
+      department: string;
+      buildingName: string;
+      floorLabel: string;
+      acType: string;
+      btuRange: string;
+      categoryGroup: 'general' | 'specialized';
+      roundNumber: number;
+      roundLabel: string;
+      description: string;
+      unitCount: number;
+      unitPrice: number;
+      plannedAmount: number;
+      status?: CleaningPlan2570Status;
+      completedDate?: string;
+      checkedBy?: string;
+      vendorName?: string;
+      actualCost?: number;
+      notes?: string;
+    }): Promise<string> => {
+      if (!user || !isAdmin) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถเพิ่มรายการแผนล้างแอร์ปี 2570 ได้');
+      }
+      const maxExisting = cleaningPlan2570Records.reduce(
+        (max, r) => (r.itemNo > max ? r.itemNo : max),
+        235
+      );
+      const nextItemNo = clampNumber(
+        input.itemNo && input.itemNo >= 1 ? Math.round(input.itemNo) : maxExisting + 1,
+        1,
+        1000
+      );
+      const planItemId = `fy70-c-${Date.now().toString(36)}-${Math.floor(Math.random() * 1296).toString(36)}`.slice(
+        0,
+        32
+      );
+      const status: CleaningPlan2570Status = input.status || 'pending';
+      const actor =
+        staffProfile?.displayName || user.displayName || 'เจ้าหน้าที่วิศวกรรม';
+
+      try {
+        await setDoc(doc(db, 'cleaningPlan2570', planItemId), {
+          hospitalId: HOSPITAL_ID,
+          planItemId,
+          itemNo: nextItemNo,
+          status,
+          completedDate:
+            status === 'completed'
+              ? sanitizeString(input.completedDate || todayIsoDate(), 20)
+              : sanitizeString(input.completedDate || '', 20),
+          checkedBy:
+            status === 'completed'
+              ? sanitizeString(input.checkedBy || actor, FIELD_LIMITS.inspectorName.max)
+              : sanitizeString(input.checkedBy || '', FIELD_LIMITS.inspectorName.max),
+          vendorName: sanitizeString(input.vendorName || '', FIELD_LIMITS.vendorName.max),
+          actualCost: clampNumber(input.actualCost || 0, 0, 10000000),
+          notes: sanitizeString(input.notes || '', FIELD_LIMITS.notes.max),
+          isDeleted: false,
+          department: sanitizeString(input.department || 'ไม่ระบุหน่วยงาน', 120),
+          buildingName: sanitizeString(input.buildingName || 'ไม่ระบุอาคาร', 120),
+          floorLabel: sanitizeString(input.floorLabel || '-', 60),
+          acType: sanitizeString(input.acType || 'แบบแยกส่วน', 80),
+          btuRange: sanitizeString(input.btuRange || '-', 80),
+          categoryGroup: input.categoryGroup === 'specialized' ? 'specialized' : 'general',
+          roundNumber: clampNumber(Math.round(input.roundNumber), 0, 12),
+          roundLabel: sanitizeString(
+            input.roundLabel ||
+              (input.roundNumber === 0 ? 'เหมาจ่ายรายปี' : `ครั้งที่ ${Math.round(input.roundNumber)}`),
+            60
+          ),
+          description: sanitizeString(input.description || 'รายการบำรุงรักษาเพิ่มเติม', 400),
+          unitCount: clampNumber(Math.round(input.unitCount || 0), 0, 10000),
+          unitPrice: clampNumber(input.unitPrice || 0, 0, 10000000),
+          plannedAmount: clampNumber(input.plannedAmount || 0, 0, 10000000),
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return planItemId;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `cleaningPlan2570/${planItemId}`);
+        throw err;
+      }
+    },
+    [user, isAdmin, staffProfile, cleaningPlan2570Records]
+  );
+
+  const deleteCleaningPlan2570Item = useCallback(
+    async (planItemId: string, itemNo: number, isCustom: boolean) => {
+      if (!user || !isAdmin) {
+        throw new Error('เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถลบรายการแผนล้างแอร์ปี 2570 ได้');
+      }
+      if (!planItemId) return;
+      const existing = cleaningPlan2570Records.find(
+        (r) => r.planItemId === planItemId || r.id === planItemId
+      );
+
+      if (isCustom) {
+        try {
+          await deleteDoc(doc(db, 'cleaningPlan2570', planItemId));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `cleaningPlan2570/${planItemId}`);
+          throw err;
+        }
+        return;
+      }
+
+      // Soft-delete catalog item so it remains hidden even though static catalog contains it
+      if (existing) {
+        try {
+          await updateDoc(doc(db, 'cleaningPlan2570', planItemId), {
+            isDeleted: true,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `cleaningPlan2570/${planItemId}`);
+          throw err;
+        }
+      } else {
+        try {
+          await setDoc(doc(db, 'cleaningPlan2570', planItemId), {
+            hospitalId: HOSPITAL_ID,
+            planItemId,
+            itemNo,
+            status: 'pending',
+            completedDate: '',
+            checkedBy: '',
+            vendorName: '',
+            actualCost: 0,
+            notes: '',
+            isDeleted: true,
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `cleaningPlan2570/${planItemId}`);
+          throw err;
+        }
+      }
+    },
+    [user, isAdmin, cleaningPlan2570Records]
   );
 
   const batchUpdateCleaningPlan2570Items = useCallback(
@@ -2493,6 +2703,8 @@ export function useHvacData() {
     deleteCmTicket,
     updateAlarmStatus,
     updateCleaningPlan2570Item,
+    createCleaningPlan2570Item,
+    deleteCleaningPlan2570Item,
     batchUpdateCleaningPlan2570Items,
   };
 }

@@ -444,6 +444,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'hospitalId', 'planItemId', 'itemNo', 'status',
           'completedDate', 'checkedBy', 'vendorName', 'actualCost', 'notes',
+          'isDeleted', 'department', 'buildingName', 'floorLabel',
+          'acType', 'btuRange', 'categoryGroup', 'roundNumber', 'roundLabel',
+          'description', 'unitCount', 'unitPrice', 'plannedAmount',
           'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.hospitalId == 'surin-hospital' &&
@@ -455,6 +458,19 @@ service cloud.firestore {
         isStr(data.vendorName, 0, 150) &&
         isNumRange(data.actualCost, 0, 10000000) &&
         isStr(data.notes, 0, 600) &&
+        (!('isDeleted' in data) || data.isDeleted is bool) &&
+        (!('department' in data) || isStr(data.department, 0, 120)) &&
+        (!('buildingName' in data) || isStr(data.buildingName, 0, 120)) &&
+        (!('floorLabel' in data) || isStr(data.floorLabel, 0, 60)) &&
+        (!('acType' in data) || isStr(data.acType, 0, 80)) &&
+        (!('btuRange' in data) || isStr(data.btuRange, 0, 80)) &&
+        (!('categoryGroup' in data) || data.categoryGroup in ['general', 'specialized']) &&
+        (!('roundNumber' in data) || isNumRange(data.roundNumber, 0, 12)) &&
+        (!('roundLabel' in data) || isStr(data.roundLabel, 0, 60)) &&
+        (!('description' in data) || isStr(data.description, 0, 400)) &&
+        (!('unitCount' in data) || isNumRange(data.unitCount, 0, 10000)) &&
+        (!('unitPrice' in data) || isNumRange(data.unitPrice, 0, 10000000)) &&
+        (!('plannedAmount' in data) || isNumRange(data.plannedAmount, 0, 10000000)) &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -785,7 +801,7 @@ service cloud.firestore {
       allow delete: if isValidId(alarmId) && isAdmin();
     }
 
-    // 9. FY 2570 AC Cleaning Plan Checklist
+    // 9. FY 2570 AC Cleaning Plan Checklist (with admin metadata overrides & soft-delete)
     match /cleaningPlan2570/{planItemId} {
       allow get: if isValidId(planItemId) && isActiveStaff(resource == null ? 'surin-hospital' : existing().hospitalId);
       allow list: if isSignedIn() && resource.data.hospitalId == 'surin-hospital' && isActiveStaff(resource.data.hospitalId);
@@ -795,7 +811,14 @@ service cloud.firestore {
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        isTechOrAbove(incoming().hospitalId);
+        isTechOrAbove(incoming().hospitalId) && (
+          isAdmin() ||
+          incoming().keys().hasOnly([
+            'hospitalId', 'planItemId', 'itemNo', 'status',
+            'completedDate', 'checkedBy', 'vendorName', 'actualCost', 'notes',
+            'createdBy', 'createdAt', 'updatedAt'
+          ])
+        );
       allow update: if isValidId(planItemId) &&
         isValidCleaningPlan2570(incoming()) &&
         incoming().hospitalId == existing().hospitalId &&
@@ -807,6 +830,7 @@ service cloud.firestore {
         isTechOrAbove(existing().hospitalId) && (
           isAdmin() ||
           (existing().status != 'completed' &&
+           (!('isDeleted' in existing()) || existing().isDeleted == false) &&
            incoming().diff(existing()).affectedKeys().hasOnly([
              'status', 'completedDate', 'checkedBy', 'vendorName',
              'actualCost', 'notes', 'updatedAt'

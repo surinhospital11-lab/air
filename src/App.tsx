@@ -17,6 +17,11 @@ import { TempHumidityView } from './components/TempHumidityView';
 import { UserManagementView } from './components/UserManagementView';
 import { useHvacData } from './hooks/useHvacData';
 import { CLEANING_PLAN_2570_CATALOG } from './lib/cleaningPlan2570Data';
+import {
+  CelebrationProvider,
+  useCelebration,
+  type CelebrationVariant,
+} from './lib/CelebrationContext';
 import { DisplaySettingsProvider } from './lib/DisplaySettingsContext';
 import { getEquipmentServiceGroup } from './lib/filterUtils';
 import { STAFF_ROLE_LABELS, USER_ROLE_LABELS } from './lib/permissions';
@@ -35,6 +40,15 @@ import type {
 } from './types/hvac';
 
 export default function App() {
+  return (
+    <CelebrationProvider>
+      <AppInner />
+    </CelebrationProvider>
+  );
+}
+
+function AppInner() {
+  const { celebrate } = useCelebration();
   const {
     user,
     staffProfile,
@@ -94,6 +108,8 @@ export default function App() {
     deleteCmTicket,
     updateAlarmStatus,
     updateCleaningPlan2570Item,
+    createCleaningPlan2570Item,
+    deleteCleaningPlan2570Item,
     batchUpdateCleaningPlan2570Items,
   } = useHvacData();
 
@@ -167,13 +183,21 @@ export default function App() {
       const hasRoleUpgrade = Boolean(s.requestedRole && s.requestedRole !== s.role);
       return isPendingApproval || hasRoleUpgrade;
     }).length;
-    const completed2570Count = cleaningPlan2570Records.filter(
-      (r) => r.status === 'completed'
-    ).length;
-    const pendingCleaningPlan2570Count = Math.max(
-      0,
-      CLEANING_PLAN_2570_CATALOG.length - completed2570Count
+    const catalogIdSet = new Set(CLEANING_PLAN_2570_CATALOG.map((c) => c.id));
+    const recordMap = new Map(
+      cleaningPlan2570Records.map((r) => [r.planItemId || r.id, r])
     );
+    let pendingCleaningPlan2570Count = 0;
+    for (const c of CLEANING_PLAN_2570_CATALOG) {
+      const rec = recordMap.get(c.id);
+      if (rec?.isDeleted) continue;
+      if (rec?.status !== 'completed') pendingCleaningPlan2570Count += 1;
+    }
+    for (const r of cleaningPlan2570Records) {
+      const key = r.planItemId || r.id;
+      if (catalogIdSet.has(key) || r.isDeleted) continue;
+      if (r.status !== 'completed') pendingCleaningPlan2570Count += 1;
+    }
     return {
       activeAlarmCount,
       openCmCount,
@@ -192,6 +216,112 @@ export default function App() {
   const handleCreateCmFromAlarm = (alarm: EngineeringAlarm) => {
     setDraftCmAlarm(alarm);
     setActiveSection('cm');
+  };
+
+  const withCelebration = <A extends unknown[], R>(
+    fn: (...args: A) => Promise<R>,
+    title: string,
+    subtitle?: string,
+    variant: CelebrationVariant = 'success'
+  ) => {
+    return async (...args: A): Promise<R> => {
+      const result = await fn(...args);
+      celebrate({ title, subtitle, variant });
+      return result;
+    };
+  };
+
+  const handleImportAirbornPm2570 = async () => {
+    const res = await importAirbornPm2570();
+    if (res) {
+      celebrate({
+        title: 'นำเข้าข้อมูลแผน PM 2570 สำเร็จ',
+        subtitle: 'อัปเดตรายการเครื่องปรับอากาศและแผนบำรุงรักษาเรียบร้อยแล้ว',
+        variant: 'complete',
+      });
+    }
+    return res;
+  };
+
+  const handleUpdateCleaningPlan2570Item: typeof updateCleaningPlan2570Item = async (
+    planItemId,
+    itemNo,
+    updates
+  ) => {
+    await updateCleaningPlan2570Item(planItemId, itemNo, updates);
+    const isCompleted = updates.status === 'completed';
+    celebrate({
+      title: isCompleted
+        ? 'บันทึกล้างแอร์เสร็จสิ้น!'
+        : 'บันทึกการแก้ไขแผนล้างแอร์สำเร็จ',
+      subtitle: `รายการลำดับที่ ${itemNo} ได้รับการอัปเดตเรียบร้อยแล้ว`,
+      variant: isCompleted ? 'complete' : 'success',
+    });
+  };
+
+  const handleBatchUpdateCleaningPlan2570Items: typeof batchUpdateCleaningPlan2570Items = async (
+    items,
+    updates
+  ) => {
+    const updatedCount = await batchUpdateCleaningPlan2570Items(items, updates);
+    if (updatedCount > 0) {
+      celebrate({
+        title: 'อัปเดตแผนล้างแอร์หลายรายการสำเร็จ!',
+        subtitle: `บันทึกข้อมูลเรียบร้อยจำนวน ${updatedCount} รายการ`,
+        variant: updates.status === 'completed' ? 'complete' : 'success',
+      });
+    }
+    return updatedCount;
+  };
+
+  const handleUpdatePmExecution: typeof updatePmExecution = async (
+    plan,
+    nextStatus,
+    resultNotes,
+    completedBy,
+    scheduleNextCycle,
+    vendorId,
+    serviceCost
+  ) => {
+    await updatePmExecution(
+      plan,
+      nextStatus,
+      resultNotes,
+      completedBy,
+      scheduleNextCycle,
+      vendorId,
+      serviceCost
+    );
+    celebrate({
+      title:
+        nextStatus === 'completed'
+          ? 'บันทึกผลการปฏิบัติงาน PM เสร็จสิ้น!'
+          : 'บันทึกการแก้ไขแผน PM สำเร็จ',
+      subtitle: plan.title ? `แผน: ${plan.title}` : undefined,
+      variant: nextStatus === 'completed' ? 'complete' : 'success',
+    });
+  };
+
+  const handleUpdateCmTicket: typeof updateCmTicket = async (ticket, updates) => {
+    await updateCmTicket(ticket, updates);
+    const done = updates.status === 'resolved' || updates.status === 'closed';
+    celebrate({
+      title: done ? 'ปิดงานแจ้งซ่อมสำเร็จ!' : 'บันทึกการแก้ไขใบแจ้งซ่อมสำเร็จ',
+      subtitle: `ใบแจ้งซ่อมเลขที่ ${ticket.ticketCode}`,
+      variant: done ? 'complete' : 'success',
+    });
+  };
+
+  const handleUpdateStaffAccess: typeof updateStaffAccess = async (targetUid, updates) => {
+    await updateStaffAccess(targetUid, updates);
+    const approved = updates.accountStatus === 'active';
+    celebrate({
+      title: approved ? 'อนุมัติและอัปเดตสิทธิ์สำเร็จ!' : 'บันทึกสิทธิ์ผู้ใช้งานสำเร็จ',
+      subtitle: updates.displayName
+        ? `บัญชี: ${updates.displayName}`
+        : 'อัปเดตข้อมูลสิทธิ์ผู้ใช้งานเรียบร้อยแล้ว',
+      variant: approved ? 'complete' : 'success',
+    });
   };
 
   if (!authReady) {
@@ -354,11 +484,30 @@ export default function App() {
           alarms={alarms}
           dataLoading={dataLoading}
           seeding={seeding}
-          onSeedBaseline={seedBaselineData}
-          onImportAirbornPm2570={importAirbornPm2570}
+          onSeedBaseline={withCelebration(
+            seedBaselineData,
+            'เติมข้อมูลตั้งต้นสำเร็จ!',
+            'ระบบพร้อมใช้งานสำหรับโรงพยาบาลสุรินทร์แล้ว',
+            'complete'
+          )}
+          onImportAirbornPm2570={handleImportAirbornPm2570}
           onNavigate={handleNavigate}
-          onAcknowledgeAlarm={(alarm) => updateAlarmStatus(alarm, 'acknowledged')}
-          onResolveAlarm={(alarm) => updateAlarmStatus(alarm, 'resolved')}
+          onAcknowledgeAlarm={(alarm) =>
+            withCelebration(
+              () => updateAlarmStatus(alarm, 'acknowledged'),
+              'รับทราบการแจ้งเตือนสำเร็จ',
+              alarm.roomName ? `ห้อง: ${alarm.roomName}` : undefined,
+              'info'
+            )()
+          }
+          onResolveAlarm={(alarm) =>
+            withCelebration(
+              () => updateAlarmStatus(alarm, 'resolved'),
+              'ปิดงานแจ้งเตือนสำเร็จ!',
+              alarm.roomName ? `ห้อง: ${alarm.roomName}` : undefined,
+              'complete'
+            )()
+          }
           onCreateCmFromAlarm={handleCreateCmFromAlarm}
         />
       )}
@@ -376,12 +525,42 @@ export default function App() {
           defaultStaffName={displayName}
           isAdmin={isAdmin}
           seeding={seeding}
-          onSeedGeneralAc={seedGeneralAcOnly}
-          onCreateEquipment={createEquipment}
-          onUpdateEquipment={updateEquipment}
-          onDeleteEquipment={deleteEquipment}
-          onCreatePmPlan={createPmPlan}
-          onCreateCmTicket={createCmTicket}
+          onSeedGeneralAc={withCelebration(
+            seedGeneralAcOnly,
+            'นำเข้าข้อมูลแอร์ทั่วไปสำเร็จ!',
+            'อัปเดตทะเบียนเครื่องปรับอากาศเรียบร้อยแล้ว',
+            'complete'
+          )}
+          onCreateEquipment={withCelebration(
+            createEquipment,
+            'เพิ่มเครื่องปรับอากาศสำเร็จ!',
+            'บันทึกลงทะเบียนเรียบร้อยแล้ว',
+            'create'
+          )}
+          onUpdateEquipment={withCelebration(
+            updateEquipment,
+            'บันทึกการแก้ไขสำเร็จ!',
+            'อัปเดตข้อมูลเครื่องปรับอากาศเรียบร้อยแล้ว',
+            'success'
+          )}
+          onDeleteEquipment={withCelebration(
+            deleteEquipment,
+            'ลบข้อมูลเครื่องปรับอากาศแล้ว',
+            'นำรายการออกจากทะเบียนเรียบร้อยแล้ว',
+            'delete'
+          )}
+          onCreatePmPlan={withCelebration(
+            createPmPlan,
+            'สร้างแผนบำรุงรักษา PM สำเร็จ!',
+            'บันทึกรายการแผนงานเรียบร้อยแล้ว',
+            'create'
+          )}
+          onCreateCmTicket={withCelebration(
+            createCmTicket,
+            'เปิดใบแจ้งซ่อม CM สำเร็จ!',
+            'ส่งรายการเข้าสู่ระบบติดตามงานซ่อมแล้ว',
+            'create'
+          )}
         />
       )}
 
@@ -392,8 +571,20 @@ export default function App() {
           defaultStaffName={displayName}
           canEdit={permissions.canRecordOps}
           isAdmin={isAdmin}
-          onUpdateItem={updateCleaningPlan2570Item}
-          onBatchUpdateItems={batchUpdateCleaningPlan2570Items}
+          onUpdateItem={handleUpdateCleaningPlan2570Item}
+          onCreateItem={withCelebration(
+            createCleaningPlan2570Item,
+            'เพิ่มรายการแผนล้างแอร์สำเร็จ!',
+            'บันทึกลงแผนปีงบประมาณ 2570 เรียบร้อยแล้ว',
+            'create'
+          )}
+          onDeleteItem={withCelebration(
+            deleteCleaningPlan2570Item,
+            'ลบรายการแผนล้างแอร์แล้ว',
+            'นำรายการออกจากแผนปี 2570 เรียบร้อยแล้ว',
+            'delete'
+          )}
+          onBatchUpdateItems={handleBatchUpdateCleaningPlan2570Items}
         />
       )}
 
@@ -404,7 +595,12 @@ export default function App() {
           inspections={inspections}
           defaultInspectorName={displayName}
           preselectedRoomId={preselectedRoomId}
-          onRecordInspection={recordInspection}
+          onRecordInspection={withCelebration(
+            recordInspection,
+            'บันทึกผลการตรวจเช็คสำเร็จ!',
+            'อัปเดตค่าตรวจวัดและสถานะห้องเรียบร้อยแล้ว',
+            'success'
+          )}
         />
       )}
 
@@ -421,10 +617,20 @@ export default function App() {
           defaultStaffName={displayName}
           isAdmin={isAdmin}
           importingPm2570={seeding}
-          onImportAirbornPm2570={importAirbornPm2570}
-          onCreatePmPlan={createPmPlan}
-          onUpdatePmExecution={updatePmExecution}
-          onDeletePmPlan={deletePmPlan}
+          onImportAirbornPm2570={handleImportAirbornPm2570}
+          onCreatePmPlan={withCelebration(
+            createPmPlan,
+            'สร้างแผน PM สำเร็จ!',
+            'บันทึกลงตารางแผนบำรุงรักษาเรียบร้อยแล้ว',
+            'create'
+          )}
+          onUpdatePmExecution={handleUpdatePmExecution}
+          onDeletePmPlan={withCelebration(
+            deletePmPlan,
+            'ลบแผน PM เรียบร้อยแล้ว',
+            'นำแผนบำรุงรักษาออกจากระบบแล้ว',
+            'delete'
+          )}
         />
       )}
 
@@ -442,9 +648,19 @@ export default function App() {
           isAdmin={isAdmin}
           draftFromAlarm={draftCmAlarm}
           onClearDraftAlarm={() => setDraftCmAlarm(null)}
-          onCreateCmTicket={createCmTicket}
-          onUpdateCmTicket={updateCmTicket}
-          onDeleteCmTicket={deleteCmTicket}
+          onCreateCmTicket={withCelebration(
+            createCmTicket,
+            'แจ้งซ่อมสำเร็จ!',
+            'สร้างใบแจ้งซ่อม CM เรียบร้อยแล้ว',
+            'create'
+          )}
+          onUpdateCmTicket={handleUpdateCmTicket}
+          onDeleteCmTicket={withCelebration(
+            deleteCmTicket,
+            'ลบใบแจ้งซ่อม CM แล้ว',
+            'นำรายการออกจากระบบเรียบร้อยแล้ว',
+            'delete'
+          )}
         />
       )}
 
@@ -468,7 +684,12 @@ export default function App() {
           rooms={rooms}
           inspections={inspections}
           defaultInspectorName={displayName}
-          onRecordInspection={recordInspection}
+          onRecordInspection={withCelebration(
+            recordInspection,
+            'บันทึกค่าความดันสำเร็จ!',
+            'อัปเดตข้อมูลการตรวจวัดเรียบร้อยแล้ว',
+            'success'
+          )}
         />
       )}
 
@@ -478,7 +699,12 @@ export default function App() {
           rooms={rooms}
           inspections={inspections}
           defaultInspectorName={displayName}
-          onRecordInspection={recordInspection}
+          onRecordInspection={withCelebration(
+            recordInspection,
+            'บันทึกอุณหภูมิและความชื้นสำเร็จ!',
+            'อัปเดตข้อมูลการตรวจวัดเรียบร้อยแล้ว',
+            'success'
+          )}
         />
       )}
 
@@ -494,20 +720,90 @@ export default function App() {
           alarms={alarms}
           isAdmin={isAdmin}
           seeding={seeding}
-          onSeedBuildings={seedBuildingsOnly}
-          onSeedVendors={seedVendorsOnly}
-          onCreateBuilding={createBuilding}
-          onUpdateBuilding={updateBuilding}
-          onDeleteBuilding={deleteBuilding}
-          onCreateVendor={createVendor}
-          onUpdateVendor={updateVendor}
-          onDeleteVendor={deleteVendor}
-          onCreateRoom={createRoom}
-          onUpdateRoom={updateRoom}
-          onDeleteRoom={deleteRoom}
-          onCreateEquipment={createEquipment}
-          onUpdateEquipment={updateEquipment}
-          onDeleteEquipment={deleteEquipment}
+          onSeedBuildings={withCelebration(
+            seedBuildingsOnly,
+            'นำเข้าข้อมูลอาคารสำเร็จ!',
+            'เพิ่มข้อมูลอาคารตั้งต้นเรียบร้อยแล้ว',
+            'complete'
+          )}
+          onSeedVendors={withCelebration(
+            seedVendorsOnly,
+            'นำเข้าข้อมูลผู้รับจ้างสำเร็จ!',
+            'เพิ่มรายชื่อบริษัทผู้รับจ้างเรียบร้อยแล้ว',
+            'complete'
+          )}
+          onCreateBuilding={withCelebration(
+            createBuilding,
+            'เพิ่มอาคารสำเร็จ!',
+            'บันทึกข้อมูลอาคารเรียบร้อยแล้ว',
+            'create'
+          )}
+          onUpdateBuilding={withCelebration(
+            updateBuilding,
+            'บันทึกการแก้ไขอาคารสำเร็จ!',
+            'อัปเดตข้อมูลอาคารเรียบร้อยแล้ว',
+            'success'
+          )}
+          onDeleteBuilding={withCelebration(
+            deleteBuilding,
+            'ลบอาคารเรียบร้อยแล้ว',
+            undefined,
+            'delete'
+          )}
+          onCreateVendor={withCelebration(
+            createVendor,
+            'เพิ่มผู้รับจ้างสำเร็จ!',
+            'บันทึกข้อมูลบริษัทเรียบร้อยแล้ว',
+            'create'
+          )}
+          onUpdateVendor={withCelebration(
+            updateVendor,
+            'บันทึกการแก้ไขผู้รับจ้างสำเร็จ!',
+            'อัปเดตข้อมูลบริษัทเรียบร้อยแล้ว',
+            'success'
+          )}
+          onDeleteVendor={withCelebration(
+            deleteVendor,
+            'ลบข้อมูลผู้รับจ้างแล้ว',
+            undefined,
+            'delete'
+          )}
+          onCreateRoom={withCelebration(
+            createRoom,
+            'เพิ่มห้องควบคุมสำเร็จ!',
+            'บันทึกข้อมูลห้องเรียบร้อยแล้ว',
+            'create'
+          )}
+          onUpdateRoom={withCelebration(
+            updateRoom,
+            'บันทึกการแก้ไขห้องสำเร็จ!',
+            'อัปเดตข้อมูลห้องควบคุมเรียบร้อยแล้ว',
+            'success'
+          )}
+          onDeleteRoom={withCelebration(
+            deleteRoom,
+            'ลบห้องควบคุมเรียบร้อยแล้ว',
+            undefined,
+            'delete'
+          )}
+          onCreateEquipment={withCelebration(
+            createEquipment,
+            'เพิ่มเครื่องปรับอากาศสำเร็จ!',
+            'บันทึกข้อมูลเครื่องเรียบร้อยแล้ว',
+            'create'
+          )}
+          onUpdateEquipment={withCelebration(
+            updateEquipment,
+            'บันทึกการแก้ไขสำเร็จ!',
+            'อัปเดตข้อมูลเครื่องปรับอากาศเรียบร้อยแล้ว',
+            'success'
+          )}
+          onDeleteEquipment={withCelebration(
+            deleteEquipment,
+            'ลบเครื่องปรับอากาศแล้ว',
+            undefined,
+            'delete'
+          )}
         />
       )}
 
@@ -531,9 +827,19 @@ export default function App() {
           permissions={permissions}
           staffList={staffList}
           adminRecords={adminRecords}
-          onUpdateOwnProfile={updateOwnProfile}
-          onUpdateStaffAccess={updateStaffAccess}
-          onDeleteStaffProfile={deleteStaffProfile}
+          onUpdateOwnProfile={withCelebration(
+            updateOwnProfile,
+            'บันทึกข้อมูลโปรไฟล์สำเร็จ!',
+            'อัปเดตข้อมูลส่วนตัวเรียบร้อยแล้ว',
+            'success'
+          )}
+          onUpdateStaffAccess={handleUpdateStaffAccess}
+          onDeleteStaffProfile={withCelebration(
+            deleteStaffProfile,
+            'ลบบัญชีผู้ใช้งานแล้ว',
+            undefined,
+            'delete'
+          )}
         />
       )}
 
