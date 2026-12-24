@@ -88,6 +88,7 @@ export type NavSection =
   | 'daily-check'
   | 'pm'
   | 'cm'
+  | 'repair-dashboard'
   | 'pressure'
   | 'temp-humidity'
   | 'assets'

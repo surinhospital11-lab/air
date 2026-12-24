@@ -17,6 +17,7 @@ import {
   Eye,
   ListChecks,
   SlidersHorizontal,
+  BarChart3,
 } from 'lucide-react';
 import type { AppThemeId, NavSection, UserPermissions } from '../types/hvac';
 import { ThemePicker } from './ThemePicker';
@@ -72,6 +73,12 @@ const NAV_GROUPS: { title: string; items: NavItemConfig[] }[] = [
   {
     title: 'บริหารงานซ่อมและทะเบียนร่วม',
     items: [
+      {
+        id: 'repair-dashboard',
+        label: 'แดชบอร์ดการซ่อมและประวัติ',
+        shortLabel: 'แดชบอร์ดซ่อม',
+        icon: BarChart3,
+      },
       { id: 'cleaning-plan-2570', label: 'แผนล้างแอร์ปี 2570', shortLabel: 'แผนล้างปี 70', icon: ListChecks },
       { id: 'pm', label: 'แผนบำรุงรักษา PM', shortLabel: 'แผน PM', icon: CalendarClock },
       { id: 'cm', label: 'แจ้งซ่อมและติดตามงาน CM', shortLabel: 'แจ้งซ่อม CM', icon: Wrench },

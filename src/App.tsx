@@ -11,6 +11,7 @@ import { LayoutShell } from './components/LayoutShell';
 import { LoginScreen } from './components/LoginScreen';
 import { PmScheduleView } from './components/PmScheduleView';
 import { PressureMonitorView } from './components/PressureMonitorView';
+import { RepairDashboardView } from './components/RepairDashboardView';
 import { ReportsView } from './components/ReportsView';
 import { TempHumidityView } from './components/TempHumidityView';
 import { UserManagementView } from './components/UserManagementView';
@@ -444,6 +445,20 @@ export default function App() {
           onCreateCmTicket={createCmTicket}
           onUpdateCmTicket={updateCmTicket}
           onDeleteCmTicket={deleteCmTicket}
+        />
+      )}
+
+      {activeSection === 'repair-dashboard' && (
+        <RepairDashboardView
+          buildings={buildings}
+          rooms={rooms}
+          equipment={equipment}
+          vendors={vendors}
+          pmPlans={pmPlans}
+          cmTickets={cmTickets}
+          inspections={inspections}
+          alarms={alarms}
+          onNavigate={handleNavigate}
         />
       )}
 
